@@ -1,25 +1,23 @@
+import { credentialsUnlocked, isCredential, saveCredential, unlockCredentials } from './credentials.js';
+import { BlueManApplication, bindApplicationForm } from '../systems/ui/applications.js';
 import { MOD_ID } from './settings.js';
 import { AIProviders } from './ai-providers.js';
 
-export class BlueManAISettings extends FormApplication {
-    static get defaultOptions() {
-        return foundry.utils.mergeObject(super.defaultOptions, {
-            title: "🤖 Настройки Blue Man AI",
-            template: `modules/${MOD_ID}/templates/ai-settings.html`,
-            width: 800,
-            height: 600,
-            resizable: true,
-            classes: ["blue-man-ai-settings"],
-            tabs: [{ 
-                navSelector: ".tabs-nav", 
-                contentSelector: ".content", 
-                initial: "gemini" 
-            }]
-        });
-    }
+export class BlueManAISettings extends BlueManApplication {
+    static DEFAULT_OPTIONS = {
+        id: 'blue-man-ai-settings-{id}',
+        classes: ["blue-man-ai-settings"],
+        window: { title: "🤖 Настройки Blue Man AI", resizable: true },
+        position: { width: 800, height: 600 }
+    };
 
-    getData() {
+    static PARTS = {
+        body: { template: 'modules/blue-man-ai/templates/ai-settings.html' }
+    };
+    getContextData() {
         return {
+            credentialsUnlocked: credentialsUnlocked(),
+            vaultSupported: Boolean(globalThis.crypto?.subtle),
             currentProvider: game.settings.get(MOD_ID, "aiProvider") || "gemini",
             gemini: {
                 apiKey: AIProviders.getApiKey('gemini') || "",
@@ -53,42 +51,63 @@ export class BlueManAISettings extends FormApplication {
         };
     }
 
-    activateListeners(html) {
-        super.activateListeners(html);
+    async _onRender(context, options) {
+        await super._onRender(context, options);
+        const html = $(this.element);
+        bindApplicationForm(this.element, this._saveForm.bind(this));
         
-        // Сохранение настроек при изменении
-        html.find('input, select').on('change', async (event) => {
-            await this._saveSetting(event.target);
+        const tab = this.activeProviderTab ?? context.currentProvider;
+        const changeTab = selected => {
+            this.activeProviderTab = selected;
+            html.find('.tabs-nav [data-tab], .content .tab').each((_, part) => {
+                part.classList.toggle('active', part.dataset.tab === selected);
+            });
+        };
+        changeTab(tab);
+        html.find('.tabs-nav [data-tab]').on('click', event => changeTab(event.currentTarget.dataset.tab));
+
+        const unlock = html.find('[data-unlock-vault]');
+        const password = html.find('[data-vault-password]');
+        password.on('keydown', event => {
+            if (event.key !== 'Enter' || event.originalEvent?.isComposing) return;
+            event.preventDefault();
+            unlock.trigger('click');
         });
-
-        // Кнопки "Сделать активным"
-        html.find('.set-provider').on('click', async (event) => {
-            const provider = event.target.dataset.provider;
-            await game.settings.set(MOD_ID, "aiProvider", provider);
-            ui.notifications.info(`${provider.toUpperCase()} теперь активный провайдер ИИ`);
-            // Перерисовываем окно чтобы обновить индикаторы
-            this.render();
+        unlock.on('click', async event => {
+            const button = event.currentTarget;
+            if (button.disabled) return;
+            const field = password[0];
+            const feedback = this.element.querySelector('[data-vault-feedback]');
+            feedback.textContent = '';
+            button.disabled = true;
+            try {
+                await unlockCredentials(field.value);
+                field.value = '';
+                await this.render();
+            } catch (error) {
+                feedback.textContent = error.message || 'Не удалось открыть хранилище ключей.';
+            } finally {
+                button.disabled = false;
+            }
         });
-
-        // Тестовые кнопки
-        html.find('.test-connection').on('click', async (event) => {
-            const provider = event.target.dataset.provider;
-            await this._testConnection(provider);
+        html.find('.set-provider, .test-connection').on('click', async event => {
+            const button = event.currentTarget;
+            const provider = button.dataset.provider;
+            if (button.disabled) return;
+            button.disabled = true;
+            try {
+                await this._saveValues(new FormData(button.form));
+                if (button.classList.contains('set-provider')) {
+                    await game.settings.set(MOD_ID, 'aiProvider', provider);
+                    ui.notifications.info(`Активный провайдер: ${provider.toUpperCase()}`);
+                    await this.render();
+                } else await this._testConnection(provider);
+            } catch (error) {
+                ui.notifications.error(error.message || 'Не удалось сохранить настройки.');
+            } finally {
+                button.disabled = false;
+            }
         });
-    }
-
-    async _saveSetting(element) {
-        const provider = element.dataset.provider;
-        const key = element.dataset.key;
-        const value = element.type === 'checkbox' ? element.checked : element.value;
-
-        // Сохраняем в game.settings
-        await game.settings.set(MOD_ID, key, value);
-        
-        // 🛠️ ОБЯЗАТЕЛЬНО очищаем кэш AIProviders чтобы новые настройки применились
-        AIProviders.clearCache();
-        
-        ui.notifications.info(`Настройки ${provider} сохранены`);
     }
 
     async _testConnection(provider) {
@@ -112,22 +131,38 @@ export class BlueManAISettings extends FormApplication {
                 []
             );
             
-            if (testResponse && testResponse.includes("OK")) {
+            if (/^OK[.!]?$/i.test(testResponse?.trim() ?? "")) {
                 ui.notifications.info(`✅ Соединение с ${provider} успешно проверено!`);
             } else {
-                ui.notifications.warn(`⚠️ Соединение установлено, но ответ некорректен: ${testResponse?.substring(0, 50)}...`);
+                ui.notifications.warn("Провайдер не подтвердил соединение. Проверьте ключ, адрес и модель.");
             }
         } catch (error) {
             ui.notifications.error(`❌ Ошибка соединения с ${provider}: ${error.message}`);
         }
     }
 
-    async _updateObject(event, formData) {
-        // Сохранение всех настроек
-        for (const [key, value] of Object.entries(formData)) {
-            await game.settings.set(MOD_ID, key, value);
+    async _saveForm(_event, formData) {
+        try {
+            await this._saveValues(Object.entries(formData));
+            ui.notifications.info('Настройки Blue Man AI сохранены.');
+        } catch (error) {
+            ui.notifications.error(error.message || 'Не удалось сохранить настройки.');
         }
-        
-        ui.notifications.info("Все настройки сохранены!");
+    }
+
+    async _saveValues(entries) {
+        const values = [...entries].filter(([key]) =>
+            isCredential(key) || game.settings.settings.has(`${MOD_ID}.${key}`)
+        );
+        const custom = values.find(([key]) => key === 'customParams')?.[1];
+        if (custom !== undefined) AIProviders.parseCustomParams(custom);
+        for (const [key, value] of values) {
+            if (isCredential(key)) {
+                if (credentialsUnlocked() && AIProviders.getCachedSetting(key) !== value) await saveCredential(key, value);
+            } else if (game.settings.get(MOD_ID, key) !== value) {
+                await game.settings.set(MOD_ID, key, value);
+            }
+        }
+        AIProviders.clearCache();
     }
 }

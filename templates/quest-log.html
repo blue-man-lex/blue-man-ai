@@ -46,9 +46,7 @@
                             <i class="fas fa-user-tie"></i> ИСТОЧНИК: {{this.source}}
                         </div>
 
-                        <div class="quest-description-full">
-                            {{{this.fullText}}}
-                        </div>
+                        <div class="quest-description-full" data-description="{{this.fullText}}"></div>
 
                         <div class="quest-rewards-bar">
                             {{#each this.rewards.currency}}

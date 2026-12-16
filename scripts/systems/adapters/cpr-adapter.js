@@ -188,14 +188,16 @@ export class CprAdapter extends SystemAdapter {
         return { "system.currency": current + delta };
     }
 
-    getInventoryList(actor) {
+    getTransferableItems(actor) {
         const allowedTypes = ["weapon", "gear", "cyberware", "program", "drug", "clothing", "armor"];
-        return actor.items
-            .filter(i => allowedTypes.includes(i.type))
-            .map(i => {
-                const qty = i.system.quantity || 1;
-                return qty > 1 ? `${i.name} (x${qty})` : i.name;
-            });
+        return actor.items.filter(i => allowedTypes.includes(i.type));
+    }
+
+    getInventoryList(actor) {
+        return this.getTransferableItems(actor).map(i => {
+            const qty = i.system?.quantity || 1;
+            return qty > 1 ? `${i.name} (x${qty})` : i.name;
+        });
     }
 
     isMerchant(tokenDoc) {

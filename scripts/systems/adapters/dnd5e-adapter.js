@@ -102,14 +102,45 @@ export class Dnd5eAdapter extends SystemAdapter {
         return parts.length > 0 ? parts.join(", ") : "No money";
     }
 
+    getCurrencyConfig(actor) {
+        const cur = actor.system.currency || {};
+        return {
+            gp: { label: "Золото (GP)", max: cur.gp || 0, icon: "fas fa-coins" },
+            sp: { label: "Серебро (SP)", max: cur.sp || 0, icon: "fas fa-moon" },
+            cp: { label: "Медь (CP)", max: cur.cp || 0, icon: "fas fa-circle" },
+            ep: { label: "Электрум (EP)", max: cur.ep || 0, icon: "fas fa-bolt" },
+            pp: { label: "Платина (PP)", max: cur.pp || 0, icon: "fas fa-gem" }
+        };
+    }
+
+    updateCurrency(actor, deltaMap) {
+        const cur = actor.system.currency || {};
+        const updateData = {};
+        for (const [rawKey, delta] of Object.entries(deltaMap)) {
+            let key = String(rawKey).toLowerCase();
+            // Нормализация русских и альтернативных обозначений монет
+            if (["зм", "gold", "g"].includes(key)) key = "gp";
+            else if (["см", "silver", "s"].includes(key)) key = "sp";
+            else if (["мм", "copper", "c"].includes(key)) key = "cp";
+            else if (["пм", "platinum", "p"].includes(key)) key = "pp";
+            else if (["эм", "electrum", "e"].includes(key)) key = "ep";
+
+            const current = cur[key] || 0;
+            updateData[`system.currency.${key}`] = Math.max(0, current + Number(delta || 0));
+        }
+        return updateData;
+    }
+
+    getTransferableItems(actor) {
+        const allowedTypes = ["weapon", "equipment", "tool", "consumable", "loot", "backpack", "container"];
+        return actor.items.filter(i => allowedTypes.includes(i.type));
+    }
+
     getInventoryList(actor) {
-        const allowedTypes = ["weapon", "equipment", "tool", "consumable", "loot", "backpack"];
-        return actor.items
-            .filter(i => allowedTypes.includes(i.type))
-            .map(i => {
-                const qty = i.system.quantity || 1;
-                return qty > 1 ? `${i.name} (x${qty})` : i.name;
-            });
+        return this.getTransferableItems(actor).map(i => {
+            const qty = i.system?.quantity || 1;
+            return qty > 1 ? `${i.name} (x${qty})` : i.name;
+        });
     }
 
     isMerchant(tokenDoc) {

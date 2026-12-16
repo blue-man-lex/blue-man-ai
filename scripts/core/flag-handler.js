@@ -1,34 +1,155 @@
+import { dialogueLanguages } from './dialogue-languages.js';
 import { MOD_ID } from './settings.js';
+import { queueDialogue, requestGM, sendEvent } from './transport.js';
+
+export function tokenReference(tokenDoc) {
+    return { sceneId: tokenDoc.parent?.id, tokenId: tokenDoc.id };
+}
+
+export function rewardLootVersion(loot) {
+    const serialized = JSON.stringify(loot);
+    let version = 2166136261;
+    for (let index = 0; index < serialized.length; index++) {
+        version = Math.imul(version ^ serialized.charCodeAt(index), 16777619);
+    }
+    return version >>> 0;
+}
+
+export function privateDialogueHistory(tokenDoc, ownerId) {
+    return game.messages.filter(message => {
+        const flags = message.getFlag(MOD_ID, 'privateDialogue');
+        return flags?.tokenUuid === tokenDoc.uuid && flags.ownerId === ownerId && message.whisper.includes(ownerId)
+            && (flags.role === 'player' ? message.author?.id === ownerId : message.author?.isGM);
+    }).slice(-50).map(message => {
+        const flags = message.getFlag(MOD_ID, 'privateDialogue');
+        return { speaker: message.speaker.alias, text: readWhisperText(message), language: flags.language, languageSalt: message.id, isWhisper: true, ownerId: flags.ownerId };
+    });
+}
+
+export function readWhisperText(message) {
+    const content = document.createElement('div');
+    content.innerHTML = message.content;
+    return content.textContent;
+}
+
+function createPrivateDialogueMessage(tokenDoc, sender, speaker, text, role, recipient, language) {
+    const content = document.createElement('div');
+    content.textContent = text;
+    return ChatMessage.create({
+        content: content.innerHTML, speaker: { alias: speaker },
+        whisper: [...new Set([sender.id, recipient.id])],
+        flags: {
+            [MOD_ID]: { privateDialogue: { tokenUuid: tokenDoc.uuid, ownerId: sender.id, role, language } },
+            ...(language ? { polyglot: { language } } : {})
+        }
+    });
+}
 import { callGemini } from './ai-logic.js'; 
 import { NpcCollector } from './npc-collector.js';
 import { QuestService } from '../systems/quest-system/quest-service.js';
+import { BlueManSystemManager } from '../systems/adapters/system-manager.js';
 
 export class BlueManFlagHandler {
     
-    // --- [NEW] ОТОБРАЖЕНИЕ BUBBLE ---
-    static async showBubble(tokenDoc, text, emote) {
-        // Если это ГМ - он может сразу отправить команду всем (включая себя)
-        // Но чтобы это увидели игроки, нам нужно отправить это через сокет/чат как команду
-        // Проще всего: отправить скрытое сообщение с флагом 'showBubble'
-        
-        ChatMessage.create({
-            content: "System Command: Show Bubble",
-            whisper: game.users.map(u => u.id), // Всем
-            sound: null,
-            flags: {
-                core: { canPopout: false },
-                [MOD_ID]: {
-                    action: "showBubble",
-                    tokenId: tokenDoc.id,
-                    sceneId: tokenDoc.parent?.id || canvas.scene?.id,
-                    text: text,
-                    emote: emote
-                }
-            }
-        });
+    static async showBubble(tokenDoc, text, emote, { language, languageSalt, pan = false } = {}) {
+        if (!text?.trim()) return;
+        const recipients = tokenDoc.hidden ? game.users.filter(user => user.active && user.isGM).map(user => user.id) : undefined;
+        try {
+            await sendEvent('showBubble', { ...tokenReference(tokenDoc), text, emote, language, languageSalt, pan }, recipients);
+        } catch (error) {
+            console.warn('Blue Man AI | Не удалось отправить облачко реплики.', error);
+        }
     }
 
     // --- ОБРАБОТКА КВЕСТОВ ---
+
+    /**
+     * Получение UUID квеста с каскадным поиском: Токен -> Актер токена -> Базовый Актер
+     */
+    static getQuestUuid(tokenDoc) {
+        if (!tokenDoc) return null;
+        return tokenDoc.getFlag(MOD_ID, 'questJournalUuid')
+            || tokenDoc.actor?.getFlag(MOD_ID, 'questJournalUuid')
+            || (tokenDoc.actorId ? game.actors?.get(tokenDoc.actorId)?.getFlag(MOD_ID, 'questJournalUuid') : null)
+            || null;
+    }
+
+    /**
+     * Проверка активности квеста с каскадным поиском
+     */
+    static isQuestActive(tokenDoc) {
+        if (!tokenDoc) return false;
+        const val = tokenDoc.getFlag(MOD_ID, 'isQuestActive')
+            ?? tokenDoc.actor?.getFlag(MOD_ID, 'isQuestActive')
+            ?? (tokenDoc.actorId ? game.actors?.get(tokenDoc.actorId)?.getFlag(MOD_ID, 'isQuestActive') : null);
+        return val ?? true;
+    }
+
+    /**
+     * Определение, является ли предмет квестовым:
+     * 1. Наличие "QUEST" или "КВЕСТ" в названии предмета (в скобках [QUEST] или как слово/часть названия).
+     * 2. Наличие "QUEST" или "КВЕСТ" в описании предмета (description).
+     * 3. Наличие тегов Tagger ("QuestItem", "Квест", "QUEST") или флагов ([MOD_ID].isQuestItem).
+     * 4. Упоминание названия предмета в журнале активного квеста данного НПС.
+     */
+    static isQuestItem(itemData, tokenDoc = null) {
+        if (!itemData) return false;
+
+        const nameUpper = String(itemData.name || "").toUpperCase();
+        
+        // 1. Поиск в названии предмета
+        if (nameUpper.includes("QUEST") || nameUpper.includes("КВЕСТ")) {
+            return true;
+        }
+
+        // 2. Поиск в описании предмета
+        const rawDesc = itemData.system?.description?.value 
+            || itemData.system?.description 
+            || itemData.system?.unidentified?.description 
+            || "";
+        const descUpper = String(rawDesc).toUpperCase();
+        if (descUpper.includes("QUEST") || descUpper.includes("КВЕСТ")) {
+            return true;
+        }
+
+        // 3. Теги Tagger или флаги предмета
+        const tags = itemData.flags?.tagger?.tags || [];
+        if (Array.isArray(tags) && tags.some(t => {
+            const tu = String(t).toUpperCase();
+            return tu.includes("QUEST") || tu.includes("КВЕСТ");
+        })) {
+            return true;
+        }
+        if (itemData.flags?.[MOD_ID]?.isQuestItem) {
+            return true;
+        }
+
+        // 4. Проверка контекста активного квеста НПС (если передан tokenDoc)
+        if (tokenDoc) {
+            const questUuid = this.getQuestUuid(tokenDoc);
+            const isQuestActive = this.isQuestActive(tokenDoc);
+            if (questUuid && isQuestActive) {
+                try {
+                    const questDoc = fromUuidSync(questUuid);
+                    let questText = "";
+                    if (questDoc?.documentName === "JournalEntryPage") {
+                        questText = questDoc.text?.content || "";
+                    } else if (questDoc?.pages && questDoc.pages.size > 0) {
+                        questText = questDoc.pages.contents.map(p => p.text?.content || "").join(" ");
+                    }
+                    const cleanQuest = questText.replace(/<\/?[^>]+(>|$)/g, " ").toUpperCase();
+                    const itemName = String(itemData.name || "").trim().toUpperCase();
+                    if (itemName.length >= 3 && cleanQuest.includes(itemName)) {
+                        return true;
+                    }
+                } catch (e) {
+                    console.warn("Blue Man AI | Ошибка при сопоставлении предмета с журналом квеста:", e);
+                }
+            }
+        }
+
+        return false;
+    }
 
     static async offerQuest(tokenDoc, questUuid) {
         const doc = await fromUuid(questUuid);
@@ -36,21 +157,10 @@ export class BlueManFlagHandler {
 
         const sourceName = tokenDoc.name;
 
-        ChatMessage.create({
-            content: "System Command: Show Quest Offer",
-            whisper: game.users.filter(u => !u.isGM).map(u => u.id),
-            sound: null,
-            flags: {
-                core: { canPopout: false },
-                [MOD_ID]: {
-                    action: "showQuestOffer",
-                    questUuid: questUuid,
-                    questName: doc.name,
-                    sourceName: sourceName
-                }
-            }
-        });
-        
+        await sendEvent('showQuestOffer', {
+            ...tokenReference(tokenDoc), questUuid, questName: doc.name, sourceName
+        }, game.users.filter(user => user.active && !user.isGM).map(user => user.id));
+
         let history = tokenDoc.getFlag(MOD_ID, 'chatHistory') || [];
         history.push({ 
             speaker: "Система", 
@@ -60,67 +170,12 @@ export class BlueManFlagHandler {
         await tokenDoc.setFlag(MOD_ID, 'chatHistory', history);
     }
 
-    static async acceptQuest(questUuid, sourceName) {
-        if (!game.user.isGM) {
-            ChatMessage.create({
-                content: "Quest Accept Request",
-                whisper: game.users.filter(u => u.isGM).map(u => u.id),
-                flags: { [MOD_ID]: { action: "acceptQuest", questUuid: questUuid, sourceName: sourceName } }
-            });
-            return;
-        }
-
-        const success = await QuestService.addQuest(questUuid, sourceName);
-        if (success) {
-            ui.notifications.info(`Квест "${sourceName}" добавлен в журнал группы.`);
-        }
+    static acceptQuest(questUuid, source) {
+        return requestGM('acceptQuest', { questUuid, source });
     }
 
-    // --- ЗАВЕРШЕНИЕ КВЕСТА + РАЗДАЧА (АВТО + ОКНО) ---
-    static async questConclusion(tokenDoc, questUuid, result) {
-        const success = await QuestService.updateStatus(questUuid, result);
-        
-        if (success) {
-            const isWin = result === 'completed';
-            const color = isWin ? "#2ecc71" : "#c0392b";
-            const text = isWin ? "ЗАДАНИЕ ВЫПОЛНЕНО" : "ЗАДАНИЕ ПРОВАЛЕНО";
-            const repDelta = isWin ? 10 : -10;
-
-            await this.changeReputation(tokenDoc, repDelta);
-
-            let history = tokenDoc.getFlag(MOD_ID, 'chatHistory') || [];
-            history.push({ 
-                speaker: "Система", 
-                text: `<span style="color:${color}; font-weight:bold; font-size:1.1em;">${text}</span>`, 
-                isSystem: true 
-            });
-            await tokenDoc.setFlag(MOD_ID, 'chatHistory', history);
-
-            // РАЗДАЧА НАГРАДЫ
-            if (isWin) {
-                const allQuests = QuestService.getQuests();
-                const quest = allQuests.find(q => q.id === questUuid);
-                
-                if (quest && quest.rewards) {
-                    await this._distributeRewards(tokenDoc, quest.rewards);
-                }
-            }
-
-            const npcData = NpcCollector.collect(tokenDoc);
-            const triggerText = isWin 
-                ? `[SYSTEM EVENT]: Players COMPLETED the quest "${text}". Thank them and give reward if promised.`
-                : `[SYSTEM EVENT]: Players FAILED the quest "${text}". Scold them or express disappointment.`;
-            
-            const response = await callGemini(triggerText, npcData, { languageInfo: { hasShared: true } }, history);
-            
-            history.push({ 
-                speaker: npcData.name, 
-                text: response, 
-                isSystem: false, 
-                ownerId: game.user.id 
-            });
-            await tokenDoc.setFlag(MOD_ID, 'chatHistory', history);
-        }
+    static questConclusion(tokenDoc, questUuid, result) {
+        return requestGM('resolveQuest', { ...tokenReference(tokenDoc), questUuid, result });
     }
 
     // --- БОЛВАНКА ДЛЯ НАГРАД ДОСКИ ОБЪЯВЛЕНИЙ ---
@@ -130,40 +185,15 @@ export class BlueManFlagHandler {
         let actor = game.actors.find(a => a.getFlag(MOD_ID, 'isBoardRewardActor'));
         
         if (!actor) {
+            // Динамически получаем первый доступный тип актера для текущей системы (чтобы не было ошибок в CPR и других)
+            const validActorType = game.documentTypes?.Actor?.[0] || "character";
+            
             // Создаем нового актера-болванку
             const actorData = {
                 name: "Сундук наград доски объявлений",
-                type: "character",
+                type: validActorType,
                 img: "icons/containers/chest/chest-reinforced-steel-brown.webp",
-                system: {
-                    abilities: {
-                        str: { value: 10, mod: 0 },
-                        dex: { value: 10, mod: 0 },
-                        con: { value: 10, mod: 0 },
-                        int: { value: 10, mod: 0 },
-                        wis: { value: 10, mod: 0 },
-                        cha: { value: 10, mod: 0 }
-                    },
-                    currency: {
-                        pp: 0,
-                        gp: 0,
-                        ep: 0,
-                        sp: 0,
-                        cp: 0
-                    },
-                    traits: {
-                        size: "med",
-                        di: {},
-                        dr: {},
-                        dv: {},
-                        ci: {},
-                        languages: { value: [], custom: "" }
-                    },
-                    attributes: {
-                        hp: { value: 10, max: 10 },
-                        ac: { value: 10 }
-                    }
-                },
+                system: {},
                 prototypeToken: {
                     name: "Сундук наград",
                     disposition: 0,
@@ -184,332 +214,83 @@ export class BlueManFlagHandler {
         return actor;
     }
     
-    static async _distributeBoardRewards(rewards, questName) {
-        console.log("🎁 Начинаю раздачу наград доски:", { rewards, questName });
-        
-        // Защита от undefined
-        if (!rewards) {
-            console.warn("⚠️ Награды не переданы!");
-            return;
-        }
-        
-        const boardActor = await this._getOrCreateBoardRewardActor();
-        const players = game.users.filter(u => u.character && !u.isGM);
-        
-        if (players.length === 0) {
-            ui.notifications.warn("Нет игроков с персонажами для выдачи награды!");
-            return;
-        }
-        
-        let chatMessage = `<div style="font-family: 'Signika', sans-serif; padding: 10px; background: rgba(0,0,0,0.1); border-radius: 5px;">`;
-        chatMessage += `<h3 style="text-align: center; color: #786c3b; margin-bottom: 10px;">🎁 Награда за квест: "${questName || 'Неизвестный квест'}"</h3>`;
-        
-        // 1. Обрабатываем деньги
-        if (rewards.currency && Array.isArray(rewards.currency) && rewards.currency.length > 0) {
-            chatMessage += `<div style="text-align:center; font-weight:bold; border-bottom:1px solid #777; margin-bottom:5px; color:#786c3b;">💰 Золото распределено</div>`;
-            
-            for (let c of rewards.currency) {
-                const totalAmount = parseInt(c.amount);
-                const share = Math.floor(totalAmount / players.length);
-                const type = c.type.toLowerCase();
-                
-                // Добавляем деньги актеру-болванке
-                await boardActor.update({
-                    [`system.currency.${type}`]: (boardActor.system.currency[type] || 0) + totalAmount
-                });
-                
-                // Распределяем игрокам
-                for (let player of players) {
-                    const actor = player.character;
-                    await actor.update({
-                        [`system.currency.${type}`]: (actor.system.currency[type] || 0) + share
-                    });
-                }
-                
-                chatMessage += `<div style="color: #2ecc71;">✓ ${c.amount} ${c.type} → ${share} ${c.type} каждому игроку</div>`;
-            }
-        }
-        
-        // 2. Обрабатываем предметы
-        if (rewards.items && Array.isArray(rewards.items) && rewards.items.length > 0) {
-            const lootItems = [];
-            
-            for (let itemReward of rewards.items) {
-                const itemObj = await fromUuid(itemReward.uuid);
-                if (itemObj) {
-                    lootItems.push({
-                        name: itemObj.name,
-                        img: itemObj.img,
-                        uuid: itemReward.uuid,
-                        qty: 1,
-                        data: itemObj.toObject()
-                    });
-                }
-            }
-
-            if (lootItems.length > 0) {
-                // Сохраняем лут во флаге актера-болванки
-                await boardActor.setFlag(MOD_ID, 'questLoot', lootItems);
-                
-                // Отправляем команду открыть окно награды
-                ChatMessage.create({
-                    content: "System Command: Open Board Reward Window",
-                    whisper: game.users.filter(u => !u.isGM).map(u => u.id),
-                    sound: null,
-                    flags: { 
-                        core: { canPopout: false }, 
-                        [MOD_ID]: { 
-                            action: "openBoardRewardWindow", 
-                            actorId: boardActor.id 
-                        } 
-                    }
-                });
-                
-                chatMessage += `<div style="color:#34971a; margin-top: 10px;">✓ Предметы доступны для получения в сундуке наград!</div>`;
-            }
-        }
-        
-        chatMessage += `</div>`;
-        // НЕ создаем сообщение здесь, так как оно уже создается в quest-log.js
-// ... (rest of the code remains the same)
-        // await ChatMessage.create({ content: chatMessage });
-        
-        console.log("✅ Раздача наград доски завершена");
-    }
-
-    // --- ЛОГИКА РАЗДАЧИ ---
-    static async _distributeRewards(tokenDoc, rewards) {
-        const players = canvas.tokens.placeables.filter(t => t.actor && t.actor.hasPlayerOwner);
-        let chatMessage = "";
-        let hasMoney = false;
-
-        // 1. ДЕНЬГИ (АВТОМАТИЧЕСКИ ВСЕМ НА СЦЕНЕ)
-        if (rewards.currency && rewards.currency.length > 0) {
-            if (players.length === 0) {
-                ui.notifications.warn("Нет игроков на сцене для раздачи денег!");
-            } else {
-                hasMoney = true;
-                chatMessage += `<div style="text-align:center; font-weight:bold; border-bottom:1px solid #777; margin-bottom:5px; color:#f1c40f;">💰 Золото распределено</div>`;
-                
-                for (let c of rewards.currency) {
-                    const totalAmount = parseInt(c.amount);
-                    const share = Math.floor(totalAmount / players.length);
-                    const type = c.type.toLowerCase(); 
-
-                    if (share > 0) {
-                        for (let p of players) {
-                            const actor = p.actor;
-                            const currentMoney = actor.system.currency[type] || 0;
-                            await actor.update({ [`system.currency.${type}`]: currentMoney + share });
-                        }
-                        chatMessage += `<div style="color:#e0d0b8;">${totalAmount} ${type.toUpperCase()} (по ${share} каждому)</div>`;
-                    }
-                }
-            }
-        }
-
-        // 2. ПРЕДМЕТЫ
-        if (rewards.items && rewards.items.length > 0) {
-            // Если есть tokenDoc (НПС) - открываем сундук
-            if (tokenDoc) {
-                const lootItems = [];
-                for (let itemReward of rewards.items) {
-                    const itemObj = await fromUuid(itemReward.uuid);
-                    if (itemObj) {
-                        lootItems.push({
-                            name: itemObj.name,
-                            img: itemObj.img,
-                            uuid: itemReward.uuid,
-                            qty: 1, 
-                            data: itemObj.toObject()
-                        });
-                    }
-                }
-
-                if (lootItems.length > 0) {
-                    await tokenDoc.setFlag(MOD_ID, 'questLoot', lootItems);
-                    ChatMessage.create({
-                        content: "System Command: Open Reward Window",
-                        whisper: game.users.filter(u => !u.isGM).map(u => u.id),
-                        sound: null,
-                        flags: { core: { canPopout: false }, [MOD_ID]: { action: "openRewardWindow", tokenId: tokenDoc.id } }
-                    });
-                    chatMessage += `<div style="color:#2ecc71;">Предметы доступны для получения у НПС.</div>`;
-                }
-            } else {
-                // Если НПС нет (Доска Объявлений) - просто кидаем красивые ссылки в чат
-                chatMessage += `<div style="text-align:center; font-weight:bold; border-bottom:1px solid #777; margin-top:10px; margin-bottom:5px; color:#3498db;">🎁 Предметы (Перетащите себе)</div>`;
-                chatMessage += `<div style="display:flex; flex-direction:column; gap:5px;">`;
-                for (let itemReward of rewards.items) {
-                    chatMessage += `<div>@UUID[${itemReward.uuid}]{${itemReward.name}}</div>`;
-                }
-                chatMessage += `</div>`;
-            }
-        }
-        
-        if (hasMoney || chatMessage.includes("Предметы")) {
-             ChatMessage.create({ content: chatMessage, type: CONST.CHAT_MESSAGE_STYLES.OTHER, speaker: { alias: "Система" } });
-        }
-    }
-
     // [NEW] ЗАПРОС ИГРОКА "ЗАБРАТЬ ПРЕДМЕТ"
-    static async requestClaimReward(tokenId, itemIndex, actorId) {
-        if (game.user.isGM) {
-            await this._processClaim(tokenId, itemIndex, actorId);
-        } else {
-            ChatMessage.create({
-                content: "System Request (Claim Reward)",
-                whisper: game.users.filter(u => u.isGM).map(u => u.id),
-                flags: {
-                    [MOD_ID]: {
-                        action: "claimReward",
-                        tokenId: tokenId,
-                        itemIndex: itemIndex,
-                        actorId: actorId
-                    }
-                }
-            });
-        }
+    static requestClaimReward(containerUuid, index, version, actorUuid) {
+        return requestGM('claimReward', { containerUuid, index, version, actorUuid });
     }
 
-    // [NEW] ОБРАБОТКА ВЫДАЧИ ПРЕДМЕТА (ГМ)
-    static async _processClaim(tokenId, itemIndex, actorId) {
-        const actor = game.actors.get(actorId);
-        
-        if (!actor) {
-            console.warn('THM Flag Handler | Actor not found:', actorId);
-            return ui.notifications.warn("Персонаж игрока не найден!");
+    static async claimReward(container, index, version, actor) {
+        const loot = container.getFlag(MOD_ID, 'questLoot') ?? [];
+        const reward = loot[index];
+        if (!reward?.data || rewardLootVersion(loot) !== version) {
+            const error = new Error('Список наград изменился.');
+            error.code = 'STALE_LOOT';
+            throw error;
         }
-        
-        // Определяем, это токен на сцене или актер-болванка
-        let lootContainer;
-        if (canvas.tokens.get(tokenId)) {
-            // Это токен на сцене (старая логика)
-            const token = canvas.tokens.get(tokenId);
-            
-            if (!token) {
-                console.warn('Blue Man AI | Token not found');
-                return;
-            }
-            
-            lootContainer = token.document;
-        } else {
-            // Это актер-болванка доски объявлений (передан его ID)
-            const boardActor = game.actors.get(tokenId);
-            if (!boardActor) {
-                console.warn('Blue Man AI | Board actor not found:', tokenId);
-                return ui.notifications.warn("Сундук наград не найден!");
-            }
-            lootContainer = boardActor;
-            console.log('Blue Man AI | Using board reward actor:', boardActor.name);
+
+        const undo = await this.creditItem(actor, reward.data);
+        try {
+            await container.setFlag(MOD_ID, 'questLoot', loot.filter((_, position) => position !== index));
+        } catch (error) {
+            await undo();
+            throw error;
         }
-        
-        // Читаем актуальный лут
-        let loot = lootContainer.getFlag(MOD_ID, 'questLoot') || [];
-        console.log('Blue Man AI | Current loot array:', loot);
-        console.log('Blue Man AI | Requested item index:', itemIndex);
-        
-        // Проверка: существует ли предмет (индекс)
-        if (!loot[itemIndex]) return ui.notifications.warn("Предмет уже забрали!");
-        
-        const itemToClaim = loot[itemIndex];
-        if (!itemToClaim || !itemToClaim.data) {
-            console.warn('Blue Man AI | Item at index does not exist or has no data:', itemIndex);
-            return ui.notifications.warn("Предмет уже забрали или не существует!");
-        }
-        
-        console.log('Blue Man AI | Claiming item:', itemToClaim.name);
-        
-        // Создаем предмет у игрока (со стаканьем)
-        await this.addItemToActor(actor, itemToClaim.data);
-        
-        // Удаляем предмет из лута
-        loot.splice(itemIndex, 1);
-        await lootContainer.setFlag(MOD_ID, 'questLoot', loot);
-        
-        console.log('Blue Man AI | Item claimed successfully, remaining items:', loot.length);
-        ui.notifications.info(`Предмет "${itemToClaim.name}" получен!`);
+        return reward.name;
     }
 
-    // --- КРАЖА ---
-    static async stealItem(tokenDoc, itemData, playerTokenId) {
-        if (game.user.isGM) {
-            const npcActor = tokenDoc.actor;
-            const playerToken = canvas.tokens.get(playerTokenId);
-            const playerActor = playerToken?.actor;
-
-            if (!npcActor || !playerActor) return;
-
-            await this.addItemToActor(playerActor, itemData);
-
-            if (itemData.originId) {
-                await npcActor.deleteEmbeddedDocuments("Item", [itemData.originId]);
-            }
-
-            let history = tokenDoc.getFlag(MOD_ID, 'chatHistory') || [];
-            history.push({ 
-                speaker: "Система", 
-                text: `<span style="color:#2ecc71"><b>УСПЕШНАЯ КРАЖА:</b> ${itemData.name}</span>`, 
-                isSystem: true 
-            });
-            await tokenDoc.setFlag(MOD_ID, 'chatHistory', history);
-
-            return;
+    static async creditItem(actor, data) {
+        const existing = actor.items.find(item => item.name === data.name && item.type === data.type);
+        if (existing?.system?.quantity !== undefined) {
+            const quantity = existing.system.quantity;
+            const updated = await this.addItemToActor(actor, data);
+            if (!updated) throw new Error('Не удалось зачислить предмет.');
+            return () => existing.update({ 'system.quantity': quantity });
         }
-
-        ChatMessage.create({
-            content: "System Request (Steal)",
-            whisper: game.users.filter(u => u.isGM).map(u => u.id),
-            sound: null,
-            flags: {
-                core: { canPopout: false },
-                [MOD_ID]: {
-                    action: "stealItem", 
-                    tokenId: tokenDoc.id,
-                    sceneId: tokenDoc.parent?.id || canvas.scene?.id,
-                    itemData: itemData,
-                    playerTokenId: playerTokenId
-                }
-            }
-        });
+        const item = await this.addItemToActor(actor, data);
+        if (!item) throw new Error('Не удалось создать предмет.');
+        return () => item.delete();
     }
 
-    // --- ТРЕВОГА ---
+    static async moveInventoryItem(item, recipient) {
+        const data = item.toObject();
+        delete data._id;
+        if (data.system?.quantity !== undefined) data.system.quantity = 1;
+
+        const undo = await this.creditItem(recipient, data);
+        try {
+            if (item.system?.quantity > 1) {
+                await item.update({ 'system.quantity': item.system.quantity - 1 });
+            } else {
+                await item.delete();
+            }
+        } catch (error) {
+            await undo();
+            throw error;
+        }
+        return data;
+    }
+
     static async triggerAlarm(tokenDoc) {
-        if (game.user.isGM) {
-            if (!game.paused) game.togglePause(true, {broadcast: true});
-            
-            await this.changeReputation(tokenDoc, -30);
+        if (!game.user.isGM) return false;
+        if (!game.paused) game.togglePause(true, { broadcast: true });
+        await this.changeReputation(tokenDoc, -30);
+        await ChatMessage.create({
+            speaker: ChatMessage.getSpeaker({ actor: tokenDoc.actor }),
+            content: '<b>СТРАЖА! МЕНЯ ГРАБЯТ!</b>',
+            style: CONST.CHAT_MESSAGE_STYLES.IC
+        });
+        await this.appendEntry(tokenDoc, { speaker: 'Система', text: 'Неудачная кража. Тревога!', isSystem: true });
+        return true;
+    }
 
-            const actor = tokenDoc.actor;
-            await ChatMessage.create({
-                speaker: ChatMessage.getSpeaker({ actor: actor }),
-                content: "<b>СТРАЖА! МЕНЯ ГРАБЯТ!</b>",
-                type: CONST.CHAT_MESSAGE_STYLES.IC
-            });
-
-            let history = tokenDoc.getFlag(MOD_ID, 'chatHistory') || [];
-            history.push({ 
-                speaker: "Система", 
-                text: `<span style="color:#e74c3c"><b>НЕУДАЧНАЯ КРАЖА! ТРЕВОГА!</b></span>`, 
-                isSystem: true 
-            });
-            await tokenDoc.setFlag(MOD_ID, 'chatHistory', history);
-
-            return;
-        }
-
-        ChatMessage.create({
-            content: "System Request (Alarm)",
-            whisper: game.users.filter(u => u.isGM).map(u => u.id),
-            sound: null,
-            flags: {
-                core: { canPopout: false },
-                [MOD_ID]: {
-                    action: "triggerAlarm", 
-                    tokenId: tokenDoc.id,
-                    sceneId: tokenDoc.parent?.id || canvas.scene?.id
-                }
+    static async appendEntry(tokenDoc, entry, speakerToken = null, { pan = false } = {}) {
+        const history = tokenDoc.getFlag(MOD_ID, 'chatHistory') ?? [];
+        const chatHistory = [...history, entry];
+        if (!speakerToken || entry.isWhisper) return tokenDoc.setFlag(MOD_ID, 'chatHistory', chatHistory);
+        return tokenDoc.update({
+            [`flags.${MOD_ID}.chatHistory`]: chatHistory,
+            [`flags.${MOD_ID}.sceneSpeech`]: {
+                id: foundry.utils.randomID(), tokenId: speakerToken.id, pan
             }
         });
     }
@@ -535,95 +316,55 @@ export class BlueManFlagHandler {
         } catch (err) { console.error(err); }
     }
 
-    // --- ПРИЕМ ПРЕДМЕТА ---
-    static async transferItem(tokenDoc, itemData, senderName) {
-        if (game.user.isGM) {
-            const actor = tokenDoc.actor;
-            if (!actor) return;
+    // --- ПРИЕМ ПРЕДМЕТА И ДЕНЕГ ---
+    static transferItem(tokenDoc, playerToken, itemId, currency) {
+        return requestGM('transferItem', { ...tokenReference(tokenDoc), playerTokenId: playerToken.id, itemId, currency });
+    }
 
-            await this.addItemToActor(actor, itemData);
-            
-            await ChatMessage.create({
-                speaker: ChatMessage.getSpeaker({ actor: actor }),
-                content: `<i>*Принимает предмет <b>${itemData.name}</b> от ${senderName}*</i>`,
-                type: CONST.CHAT_MESSAGE_STYLES.IC 
-            });
+    static async transferGift(tokenDoc, source, item, currency) {
+        const target = tokenDoc.actor;
+        const adapter = BlueManSystemManager.adapter;
+        const sourceDebit = adapter.updateCurrency(source, Object.fromEntries(
+            Object.entries(currency).map(([key, amount]) => [key, -amount])
+        ));
+        const targetCredit = adapter.updateCurrency(target, currency);
+        const snapshot = (actor, values) => Object.fromEntries(
+            Object.keys(values).map(path => [path, foundry.utils.getProperty(actor, path)])
+        );
+        const sourceRestore = snapshot(source, sourceDebit);
+        const targetRestore = snapshot(target, targetCredit);
+        const undo = [];
 
-            // 1. Сообщение о передаче
-            let history = tokenDoc.getFlag(MOD_ID, 'chatHistory') || [];
-            history.push({ 
-                speaker: "Система", 
-                text: `Передан предмет: ${itemData.name}`, 
-                isSystem: true 
-            });
-            await tokenDoc.setFlag(MOD_ID, 'chatHistory', history);
-
-            try {
-                const tags = itemData.flags?.tagger?.tags || [];
-                const nameUpper = itemData.name.toUpperCase();
-                
-                const isQuestItem = tags.includes("QuestItem") || 
-                                    tags.includes("Квест") || 
-                                    nameUpper.includes("[QUEST]") || 
-                                    nameUpper.includes("[КВЕСТ]");
-                
-                let triggerText = "";
-                
-                // 2. Логика Репутации с выводом в чат
-                if (isQuestItem) {
-                    await this.changeReputation(tokenDoc, 5);
-                    
-                    // [NEW] Сообщение в чат о репутации
-                    history = tokenDoc.getFlag(MOD_ID, 'chatHistory') || [];
-                    history.push({ 
-                        speaker: "Система", 
-                        text: `<span style="color:#2ecc71; font-size: 0.9em;"><i>НПС очень рад подарку (+5 Реп)</i></span>`, 
-                        isSystem: true 
-                    });
-                    await tokenDoc.setFlag(MOD_ID, 'chatHistory', history);
-
-                    triggerText = `[SYSTEM EVENT]: Player GAVE you a SPECIAL QUEST ITEM: "${itemData.name}". This is very important. React emotionally, confirm receipt and thank the player!`;
-                } else {
-                    await this.changeReputation(tokenDoc, 1);
-                    
-                    // [NEW] Сообщение в чат о репутации
-                    history = tokenDoc.getFlag(MOD_ID, 'chatHistory') || [];
-                    history.push({ 
-                        speaker: "Система", 
-                        text: `<span style="color:#2ecc71; font-size: 0.9em;"><i>НПС принял подарок (+1 Реп)</i></span>`, 
-                        isSystem: true 
-                    });
-                    await tokenDoc.setFlag(MOD_ID, 'chatHistory', history);
-
-                    triggerText = `[SYSTEM EVENT]: Player GAVE you an item: "${itemData.name}". React to this gift based on your personality.`;
-                }
-                
-                const npcData = NpcCollector.collect(tokenDoc);
-                const response = await callGemini(triggerText, npcData, { languageInfo: { hasShared: true } }, history);
-
-                history = tokenDoc.getFlag(MOD_ID, 'chatHistory') || [];
-                history.push({ speaker: npcData.name, text: response, isSystem: false, ownerId: game.user.id });
-                await tokenDoc.setFlag(MOD_ID, 'chatHistory', history);
-
-            } catch (err) { console.error(err); }
-            return;
+        try {
+            if (Object.keys(sourceDebit).length) {
+                await source.update(sourceDebit);
+                undo.push(() => source.update(sourceRestore));
+                await target.update(targetCredit);
+                undo.push(() => target.update(targetRestore));
+            }
+            if (item) await this.moveInventoryItem(item, target);
+        } catch (error) {
+            for (const restore of undo.reverse()) {
+                try { await restore(); }
+                catch (rollbackError) { console.error('Blue Man AI | Failed to restore gift balance', rollbackError); }
+            }
+            throw error;
         }
 
-        ChatMessage.create({
-            content: "System Request (Transfer)",
-            whisper: game.users.filter(u => u.isGM).map(u => u.id),
-            sound: null,
-            flags: {
-                core: { canPopout: false },
-                [MOD_ID]: {
-                    action: "transferItem",
-                    tokenId: tokenDoc.id,
-                    sceneId: tokenDoc.parent?.id || canvas.scene?.id,
-                    itemData: itemData,
-                    senderName: senderName
+        const gift = [item?.name, ...Object.entries(currency).map(([key, amount]) => `${amount} ${key.toUpperCase()}`)]
+            .filter(Boolean).join(', ');
+        try {
+            await this.appendEntry(tokenDoc, { speaker: 'Система', text: `${source.name} передал: ${gift}`, isSystem: true });
+            await this.changeReputation(tokenDoc, item && this.isQuestItem(item.toObject(), tokenDoc) ? 5 : 1);
+            void queueDialogue(tokenReference(tokenDoc), () => this.replyToNPC(tokenDoc, source, { id: game.user.id, name: game.user.name, isGM: false },
+                `[SYSTEM EVENT]: Player gave you a gift: ${gift}. React according to your personality.`, {
+                    recordPlayer: false
                 }
-            }
-        });
+            )).catch(error => console.warn('Blue Man AI | NPC gift response unavailable', error));
+        } catch (error) {
+            console.warn('Blue Man AI | Gift recorded without NPC feedback', error);
+        }
+        return true;
     }
 
     // --- РЕПУТАЦИЯ ---
@@ -675,116 +416,109 @@ export class BlueManFlagHandler {
             }
             return;
         }
-        ChatMessage.create({
-            content: "System Request (Reputation)",
-            whisper: game.users.filter(u => u.isGM).map(u => u.id),
-            sound: null,
-            flags: {
-                core: { canPopout: false },
-                [MOD_ID]: {
-                    action: "changeReputation",
-                    tokenId: tokenDoc.id,
-                    sceneId: tokenDoc.parent?.id || canvas.scene?.id,
-                    delta: delta
-                }
-            }
-        });
+        return false;
     }
 
-    // --- ЗРИТЕЛИ И ТЕХНИЧЕСКИЕ МЕТОДЫ ---
-    static async addViewer(tokenDoc, userId) {
-        let viewers = tokenDoc.getFlag(MOD_ID, 'viewers') || [];
-        if (!viewers.includes(userId)) {
-            viewers.push(userId);
-            await this.set(tokenDoc, 'viewers', viewers);
-        }
-    }
-    static async removeViewer(tokenDoc, userId) {
-        let viewers = tokenDoc.getFlag(MOD_ID, 'viewers') || [];
-        if (viewers.includes(userId)) {
-            viewers = viewers.filter(id => id !== userId);
-            await this.set(tokenDoc, 'viewers', viewers);
-        }
-    }
-    static async sendForceOpen(targetUserId, npcTokenId, playerTokenId, greetingText, socialStatus, patrolId = null) {
-        ChatMessage.create({
-            content: "System Command: Open Dialog",
-            whisper: [targetUserId], 
-            sound: null,
-            flags: {
-                core: { canPopout: false },
-                [MOD_ID]: {
-                    action: "forceOpen",
-                    npcTokenId: npcTokenId,
-                    playerTokenId: playerTokenId,
-                    greetingText: greetingText,
-                    socialStatus: socialStatus,
-                    patrolId: patrolId,
-                    sceneId: canvas.scene.id
-                }
-            }
-        });
-    }
-    static async set(tokenDoc, key, value) {
-        if (game.user.isGM) return await tokenDoc.setFlag(MOD_ID, key, value);
-        ChatMessage.create({
-            content: "System Request (Set)",
-            whisper: game.users.filter(u => u.isGM).map(u => u.id),
-            sound: null,
-            flags: { core: { canPopout: false }, [MOD_ID]: { action: "set", tokenId: tokenDoc.id, sceneId: tokenDoc.parent?.id || canvas.scene?.id, key: key, value: value } }
-        });
-    }
-    static async unset(tokenDoc, key) {
-        if (game.user.isGM) return await tokenDoc.unsetFlag(MOD_ID, key);
-        ChatMessage.create({
-            content: "System Request (Unset)",
-            whisper: game.users.filter(u => u.isGM).map(u => u.id),
-            sound: null,
-            flags: { core: { canPopout: false }, [MOD_ID]: { action: "unset", tokenId: tokenDoc.id, sceneId: tokenDoc.parent?.id || canvas.scene?.id, key: key } }
-        });
-    }
-    static async requestAI(dialogInstance, userText, socialStatus, historyOverride = null) {
-        const tokenDoc = dialogInstance.npcToken.document;
-        const playerTokenId = dialogInstance.playerToken.id;
-        
-        if (game.user.isGM) {
-            const npcData = NpcCollector.collect(tokenDoc);
-            let history = historyOverride || tokenDoc.getFlag(MOD_ID, 'chatHistory') || [];
-            
-            let response = await callGemini(userText, npcData, { socialStatus: socialStatus, isWhisper: dialogInstance.isWhisperingState, languageInfo: { hasShared: true } }, history);
-            
-            let opinionDelta = 0;
-            const opinionRegex = /\[OPINION:?\s*([+-]?\d+)\s*\]/gi;
-            const opinionMatch = [...response.matchAll(opinionRegex)];
-            
-            if (opinionMatch.length > 0) {
-                opinionDelta = parseInt(opinionMatch[0][1], 10);
-                response = response.replace(opinionRegex, "").trim();
-            }
-            
-            if (opinionDelta !== 0) {
-                await this.changeReputation(tokenDoc, opinionDelta);
-                const msg = opinionDelta > 0 ? "НПС это понравилось (+1)" : "НПС это не понравилось (-1)";
-                const color = opinionDelta > 0 ? "#2ecc71" : "#e74c3c";
-                history.push({ speaker: "Система", text: `<span style="color:${color}; font-size: 0.9em;"><i>${msg}</i></span>`, isSystem: true });
-            }
-            
-            history.push({ speaker: npcData.name, text: response, isSystem: false, ownerId: game.user.id });
-            await tokenDoc.setFlag(MOD_ID, 'chatHistory', history);
-            return;
-        }
-        
-        ChatMessage.create({
-            content: "AI Request Processing...", 
-            whisper: game.users.filter(u => u.isGM).map(u => u.id),
-            sound: null,
-            flags: { core: { canPopout: false }, [MOD_ID]: { action: "aiRequest", tokenId: tokenDoc.id, playerTokenId: playerTokenId, sceneId: tokenDoc.parent?.id || canvas.scene?.id, text: userText, socialStatus: socialStatus, isWhisper: dialogInstance.isWhisperingState, history: historyOverride, userId: game.user.id } }
-        });
+    static addViewer(tokenDoc) {
+        return requestGM('viewer', { ...tokenReference(tokenDoc), open: true });
     }
 
-    /**
-     * Вспомогательный метод для добавления предмета с учетом стаканья.
-     */
+    static removeViewer(tokenDoc) {
+        return requestGM('viewer', { ...tokenReference(tokenDoc), open: false });
+    }
+
+    static sendForceOpen(targetUserId, npcTokenId, playerTokenId, greetingText, socialStatus, patrolId = null) {
+        return sendEvent('forceOpen', {
+            sceneId: canvas.scene.id, npcTokenId, playerTokenId, greetingText, socialStatus, patrolId
+        }, [targetUserId]);
+    }
+
+    static set(tokenDoc, key, value) {
+        if (!game.user.isGM) return false;
+        return tokenDoc.setFlag(MOD_ID, key, value);
+    }
+
+    static unset(tokenDoc, key) {
+        if (!game.user.isGM) return false;
+        return tokenDoc.unsetFlag(MOD_ID, key);
+    }
+
+    static async requestAI(dialog, text, options = {}) {
+        const tokenDoc = dialog.npcToken.document;
+        const data = { ...tokenReference(tokenDoc), playerTokenId: dialog.playerToken?.id };
+        if (options.magicItemId) return requestGM('dialogue', { ...data, magicItemId: options.magicItemId });
+        if (!(options.whisper ?? dialog.isWhisperingState)) return requestGM('dialogue', { ...data, text });
+        const gm = game.users.activeGM;
+        if (!gm || !text || text.length > 2000) {
+            ui.notifications.warn('Шёпот требует подключённого ведущего и текста до 2000 знаков.');
+            return false;
+        }
+        const message = await createPrivateDialogueMessage(tokenDoc, game.user, dialog.playerToken?.actor?.name ?? game.user.name, text, 'player', gm,
+            dialogueLanguages(tokenDoc.actor, dialog.playerToken?.actor)?.playerLanguage);
+        return requestGM('dialogue', { ...data, whisperMessageId: message.id }, { id: message.id });
+    }
+
+    static async replyToNPC(tokenDoc, playerActor, sender, text, {
+        whisper = false, recordPlayer = true, socialStatus = {}, speakerToken = null
+    } = {}) {
+        const npcData = NpcCollector.collect(tokenDoc);
+        if (!npcData) throw new Error('Персонаж NPC недоступен.');
+        if (!socialStatus.insightSuccess && !sender.isGM) {
+            if (npcData.secret && npcData.secret !== 'None') npcData.bio = npcData.bio?.split(npcData.secret).join('');
+            npcData.secret = 'None';
+        }
+
+        const adapter = BlueManSystemManager.adapter;
+        const playerLanguages = new Set(playerActor ? adapter.getLanguages(playerActor) : []);
+        const shared = npcData.languages.find(language => playerLanguages.has(language));
+        const polyglot = dialogueLanguages(tokenDoc.actor, playerActor);
+        const languageInfo = polyglot ?? (playerActor
+            ? { hasShared: Boolean(shared), sharedLang: shared, npcLangs: npcData.languages.join(', ') }
+            : { hasShared: true });
+        const languageSalt = foundry.utils.randomID();
+        const understoodInput = (recordPlayer || whisper) && polyglot?.npcUnderstands === false
+            ? '[SYSTEM EVENT]: The character speaks a language you do not understand. React without assuming what was said.'
+            : text;
+        const publicHistory = (tokenDoc.getFlag(MOD_ID, 'chatHistory') ?? []).filter(entry => !entry.isWhisper);
+        const privateHistory = whisper ? privateDialogueHistory(tokenDoc, sender.id) : [];
+        const message = {
+            speaker: playerActor?.name ?? sender.name, text, isWhisper: whisper, ownerId: sender.id,
+            ...(polyglot?.playerLanguage ? { language: polyglot.playerLanguage, languageSalt } : {})
+        };
+        const publicDialogue = recordPlayer && !whisper;
+        if (publicDialogue) await this.appendEntry(tokenDoc, message, speakerToken, { pan: true });
+        // The current user input is supplied separately to the provider.
+        const history = [...publicHistory, ...privateHistory.filter(entry => !whisper || entry.text !== text)].slice(-50);
+        let response;
+        try {
+            response = await callGemini(understoodInput, npcData, { socialStatus, isWhisper: whisper, languageInfo, tokenDoc }, history);
+            if (typeof response !== 'string' || !response.trim() || /ИИ молчит|^\[Система:/i.test(response.trim())) {
+                throw new Error('Провайдер не вернул реплику.');
+            }
+        } catch (error) {
+            if (publicDialogue) {
+                console.warn('Blue Man AI | Реплика игрока записана без ответа НПС.', error);
+                return { replyUnavailable: true };
+            }
+            throw Object.assign(new Error('Провайдер AI не вернул реплику.', { cause: error }), { code: 'AI_UNAVAILABLE' });
+        }
+
+        const opinion = response.match(/\[OPINION:?\s*([+-]?\d+)\s*\]/i);
+        if (opinion) await this.changeReputation(tokenDoc, Math.sign(Number(opinion[1])));
+        const reply = {
+            speaker: npcData.name, text: response.replace(/\[OPINION:?\s*[+-]?\d+\s*\]/gi, '').trim(),
+            isWhisper: whisper, ownerId: sender.id,
+            ...(polyglot?.replyLanguage ? { language: polyglot.replyLanguage, languageSalt } : {})
+        };
+        if (whisper) {
+            await createPrivateDialogueMessage(tokenDoc, sender, npcData.name, reply.text, 'npc', game.user, polyglot?.replyLanguage);
+            return { whisper: true };
+        }
+
+        await this.appendEntry(tokenDoc, reply, publicDialogue ? tokenDoc : null);
+        return { publicReply: reply };
+    }
+
     static async addItemToActor(actor, itemData) {
         // Проверяем, есть ли такой предмет (по имени и типу)
         const existingItem = actor.items.find(i => i.name === itemData.name && i.type === itemData.type);

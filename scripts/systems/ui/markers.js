@@ -59,28 +59,50 @@ export class BlueManMarkers {
 
         const radius = 12;
 
-        // 1. Фон
+        // Проверка версии PIXI (в v8 появился shape-first подход и методы типа .circle)
+        const isPixiV8 = typeof PIXI.Graphics.prototype.circle === 'function';
+
         const bg = new PIXI.Graphics();
-        bg.lineStyle(2, 0x000000, 1); 
-        bg.beginFill(bgColor, 1);    
-        bg.drawCircle(0, 0, radius);
-        bg.endFill();
-        
-        // Тень (совместимость с V13)
-        bg.filters = [new PIXI.BlurFilter(0.5)]; 
+        if (isPixiV8) {
+            bg.circle(0, 0, radius)
+              .fill({ color: bgColor, alpha: 1 })
+              .stroke({ width: 2, color: 0x000000, alpha: 1 });
+            bg.filters = [new PIXI.BlurFilter({ strength: 0.5 })];
+        } else {
+            bg.lineStyle(2, 0x000000, 1); 
+            bg.beginFill(bgColor, 1);    
+            bg.drawCircle(0, 0, radius);
+            bg.endFill();
+            bg.filters = [new PIXI.BlurFilter(0.5)]; 
+        }
 
         // 2. Текст (Символ)
-        const style = new PIXI.TextStyle({
-            fontFamily: "Arial", 
-            fontSize: 18,
-            fill: "#FFFFFF",
-            fontWeight: "900", // Самый жирный
-            stroke: "#000000",
-            strokeThickness: 3,
-            align: "center"
-        });
+        let pixiText;
+        if (isPixiV8) {
+            pixiText = new PIXI.Text({
+                text: text,
+                style: {
+                    fontFamily: "Arial", 
+                    fontSize: 18,
+                    fill: "#FFFFFF",
+                    fontWeight: "900", // Самый жирный
+                    stroke: { color: "#000000", width: 3 },
+                    align: "center"
+                }
+            });
+        } else {
+            const style = new PIXI.TextStyle({
+                fontFamily: "Arial", 
+                fontSize: 18,
+                fill: "#FFFFFF",
+                fontWeight: "900", // Самый жирный
+                stroke: "#000000",
+                strokeThickness: 3,
+                align: "center"
+            });
+            pixiText = new PIXI.Text(text, style);
+        }
 
-        const pixiText = new PIXI.Text(text, style);
         pixiText.anchor.set(0.5); 
         pixiText.y = 1; // Центровка по вертикали
 

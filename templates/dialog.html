@@ -2,9 +2,7 @@
 
     <!-- ЛЕВАЯ КОЛОНКА: ИГРОК -->
     <aside class="blue-man-side-column player-side">
-        <div class="side-portrait">
-            <img src="{{playerImg}}" title="{{playerName}}">
-        </div>
+        <button type="button" class="side-portrait" title="Открыть лист персонажа" aria-label="Открыть лист персонажа"><img src="{{playerImg}}" alt=""></button>
 
         <div class="side-name">
             <i id="dm-whisper" class="fas fa-ear-listen action-icon {{#if isWhispering}}whisper-active{{/if}}"
@@ -48,10 +46,10 @@
         {{/if}}
 
         <div class="social-grid">
-            <button data-action="roll-insight" title="Проницательность"><i class="fas fa-eye"></i></button>
-            <button data-action="roll-persuasion" title="Убеждение"><i class="fas fa-comments"></i></button>
-            <button data-action="roll-intimidation" title="Запугивание"><i class="fas fa-skull"></i></button>
-            <button data-action="roll-performance" title="Выступление"><i class="fas fa-music"></i></button>
+            <button type="button" data-action="roll-insight"><i class="fas fa-eye" aria-hidden="true"></i><span>Проницательность</span></button>
+            <button type="button" data-action="roll-persuasion"><i class="fas fa-comments" aria-hidden="true"></i><span>Убеждение</span></button>
+            <button type="button" data-action="roll-intimidation"><i class="fas fa-skull" aria-hidden="true"></i><span>Запугивание</span></button>
+            <button type="button" data-action="roll-performance"><i class="fas fa-music" aria-hidden="true"></i><span>Выступление</span></button>
         </div>
     </aside>
 
@@ -67,28 +65,26 @@
 
         <div id="message-log">
             {{#each history}}
-            <div class="chat-message {{#if (eq this.speaker ../npcName)}}npc-msg{{else}}player-msg{{/if}} {{#if this.isWhisper}}whisper{{/if}}"
+            <div class="blue-man-message {{#if (eq this.speaker ../npcName)}}npc-msg{{else}}player-msg{{/if}} {{#if this.isWhisper}}whisper{{/if}}"
                 data-border-color="{{this.userColor}}">
 
                 {{#if (ne this.speaker ../npcName)}}
                 <small data-text-color="{{this.userColor}}">{{this.speaker}}</small>
                 {{/if}}
-                <div>{{{this.text}}}</div>
+                <div{{#if this.isRunic}} class="blue-man-runes" aria-label="Неразборчивая речь" title="Неразборчивая речь" data-rune-font="{{this.runeFont}}"{{/if}}>{{#if this.isSystem}}{{{this.text}}}{{else}}{{this.text}}{{/if}}</div>
             </div>
             {{/each}}
         </div>
 
         <div class="blue-man-input-bar">
-            <input type="text" id="ai-input" placeholder="Напишите сообщение..." autocomplete="off">
-            <div id="dm-send" class="bmai-exec-btn" title="Отправить">EXEC_</div>
+            <input type="text" id="ai-input" placeholder="Сообщение · Enter для отправки" aria-label="Сообщение. Enter для отправки" autocomplete="off">
+
         </div>
     </main>
 
     <!-- ПРАВАЯ КОЛОНКА: NPC -->
     <aside class="blue-man-side-column npc-side">
-        <div class="side-portrait">
-            <img src="{{npcImg}}" title="{{npcName}}">
-        </div>
+        <button type="button" class="side-portrait" title="Осмотреть собеседника" aria-label="Осмотреть собеседника"><img src="{{npcImg}}" alt=""></button>
 
         <div class="side-name">
             <span style="flex:1; text-align:center;">{{#if isGM}}{{npcName}}{{else}}{{displayName}}{{/if}}</span>
@@ -133,7 +129,7 @@
         <div class="gm-actions-container">
             <button id="dm-give-item" title="Дать предмет"><i class="fas fa-hand-holding"></i> Передать</button>
 
-            {{#if isItemPilesActive}}
+            {{#if hasShopBackend}}
             <button id="dm-toggle-merchant" class="{{#if isMerchant}}is-merchant{{/if}}">
                 <i class="fas fa-balance-scale"></i> {{#if isMerchant}}Снять статус{{else}}Назначить торговцем{{/if}}
             </button>
@@ -156,7 +152,7 @@
             <!-- ------------------------ -->
 
             <button id="dm-attack" class="attack-btn" title="Начать бой!"><i class="fas fa-swords"></i>
-                АТАКОВАТЬ</button>
+                Начать бой</button>
 
             <button id="dm-clear" title="Очистить историю и сбросить статусы"><i class="fas fa-trash"></i>
                 Сброс</button>

@@ -1,18 +1,20 @@
+import { languagePresentation } from '../../core/dialogue-languages.js';
+import { BlueManApplication } from './applications.js';
 import { BlueManButtonHandler } from './button-handler.js';
 import { MOD_ID } from '../../core/settings.js';
-import { BlueManFlagHandler } from '../../core/flag-handler.js';
+import { BlueManFlagHandler, privateDialogueHistory } from '../../core/flag-handler.js';
 import { BlueManQuestConfig } from '../quest-system/quest-config.js';
 import { BlueManMagicHandler } from './magic-handler.js'; 
 import { BlueManQuestLog } from '../quest-system/quest-log.js';  
 
-export class BlueManDialog extends FormApplication {
+export class BlueManDialog extends BlueManApplication {
     constructor(npcToken, playerToken) {
         super();
         this.npcToken = npcToken;
         this.playerToken = playerToken;
         this.isWhisperingState = false; 
         this._submitting = false; 
-        this.localHistoryOverride = null;
+        this.greeting = null;
         this._savedInputText = "";
 
         // Используем адаптер системы для получения биографии и секрета
@@ -20,15 +22,15 @@ export class BlueManDialog extends FormApplication {
         const bioData = adapter ? adapter.getBio(npcToken.actor, npcToken) : { secret: "None" };
         this.secretText = (bioData.secret && bioData.secret !== "None") ? bioData.secret : "";
 
-        this._announcePresence();
     }
 
-    async _announcePresence() {
-        await BlueManFlagHandler.addViewer(this.npcToken.document, game.user.id);
+    async _onFirstRender(context, options) {
+        await super._onFirstRender(context, options);
+        void BlueManFlagHandler.addViewer(this.npcToken.document);
     }
 
     async close(options) {
-        await BlueManFlagHandler.removeViewer(this.npcToken.document, game.user.id);
+        void BlueManFlagHandler.removeViewer(this.npcToken.document);
         
         // ВОЗОБНОВЛЕНИЕ ПАТРУЛЯ ПОСЛЕ ЗАКРЫТИЯ ДИАЛОГА
         if (this.patrolId && game.patrol) {
@@ -59,10 +61,11 @@ export class BlueManDialog extends FormApplication {
         return super.close(options);
     }
 
-    async render(force, options) {
-        if (this.element && this.element.length > 0) {
-            const input = this.element.find('#ai-input')[0];
-            const log = this.element.find('#message-log')[0];
+    async _preRender(context, options) {
+        await super._preRender(context, options);
+        if (this.rendered && this.element) {
+            const input = $(this.element).find('#ai-input')[0];
+            const log = $(this.element).find('#message-log')[0];
             if (input) {
                 this._savedInputText = input.value;
                 this._savedSelectionStart = input.selectionStart;
@@ -71,15 +74,15 @@ export class BlueManDialog extends FormApplication {
             }
             if (log) {
                 // Проверяем, был ли скролл в самом низу
+                this._savedScrollTop = log.scrollTop;
                 this._isScrolledToBottom = log.scrollHeight - log.clientHeight <= log.scrollTop + 10;
             }
         }
-        await super.render(force, options);
-        return this;
     }
 
     _filterHistory(history) {
-        const listToUse = this.localHistoryOverride || history;
+        const listToUse = [...history, ...privateDialogueHistory(this.npcToken.document, game.user.id)];
+        if (this.greeting && !listToUse.some(message => message.text === this.greeting.text)) listToUse.push(this.greeting);
         if (game.user.isGM) return listToUse; 
         const currentUserId = game.user.id;
         return listToUse.filter(msg => {
@@ -113,19 +116,17 @@ export class BlueManDialog extends FormApplication {
         return { label: "Почитание", color: "#2ecc71" };
     }
 
-    static get defaultOptions() {
-        return foundry.utils.mergeObject(super.defaultOptions, {
-            id: "blue-man-dialog",
-            classes: ["blue-man-ai-window"],
-            template: "modules/blue-man-ai/templates/dialog.html",
-            width: 1100, 
-            height: 850,
-            resizable: true,
-            title: "Диалог с NPC"
-        });
-    }
+    static DEFAULT_OPTIONS = {
+        id: 'blue-man-dialog-{id}',
+        classes: ["blue-man-ai-window"],
+        window: { title: "Диалог с NPC", resizable: true },
+        position: { width: 1100, height: 850 }
+    };
 
-    getData() { 
+    static PARTS = {
+        body: { template: 'modules/blue-man-ai/templates/dialog.html' }
+    };
+    getContextData() { 
         const fullHistory = this.npcToken.document.getFlag(MOD_ID, 'chatHistory') || [];
         const socialStatus = this.npcToken.document.getFlag(MOD_ID, 'socialStatus') || {};
         const isNameRevealed = this.npcToken.document.getFlag(MOD_ID, 'isNameRevealed') || false;
@@ -134,8 +135,8 @@ export class BlueManDialog extends FormApplication {
 
         let isMerchant = false;
         const shopPref = game.settings.get(MOD_ID, "shopSystem") || "auto";
-        const thmActive = !!game.THM;
-        const isItemPilesActive = !!game.modules.get("item-piles")?.active;
+        const thmActive = Boolean(game.THM?.uiManager);
+        const isItemPilesActive = Boolean(game.modules.get("item-piles")?.active && game.itempiles?.API);
 
         const useTHM = (shopPref === "thm" && thmActive) || (shopPref === "auto" && thmActive);
         const useIP = (shopPref === "item-piles" && isItemPilesActive) || (shopPref === "auto" && !useTHM && isItemPilesActive);
@@ -153,7 +154,8 @@ export class BlueManDialog extends FormApplication {
         const repStatus = this._getReputationStatus(reputationValue);
 
         const filteredHistory = this._filterHistory(fullHistory);
-        const coloredHistory = this._enrichHistoryWithColors(filteredHistory, realName);
+        const coloredHistory = this._enrichHistoryWithColors(filteredHistory, realName)
+            .map(message => languagePresentation(message, this.playerToken?.actor));
 
         const viewerIds = this.npcToken.document.getFlag(MOD_ID, 'viewers') || [];
         const activeViewers = viewerIds
@@ -165,8 +167,8 @@ export class BlueManDialog extends FormApplication {
                 img: u.character?.img || u.avatar || "icons/svg/mystery-man.svg"
             }));
             
-        const questUuid = this.npcToken.document.getFlag(MOD_ID, 'questJournalUuid');
-        const isQuestActive = this.npcToken.document.getFlag(MOD_ID, 'isQuestActive') ?? true;
+        const questUuid = BlueManFlagHandler.getQuestUuid(this.npcToken.document);
+        const isQuestActive = BlueManFlagHandler.isQuestActive(this.npcToken.document);
         const hasActiveQuest = !!(questUuid && isQuestActive);
         
         // [NEW] Проверка настройки для чит-кнопки
@@ -185,7 +187,7 @@ export class BlueManDialog extends FormApplication {
             isWhispering: this.isWhisperingState,
             isGM: game.user.isGM,
             history: coloredHistory, 
-            isItemPilesActive: isItemPilesActive,
+            hasShopBackend: useTHM || useIP,
             isMerchant: isMerchant,
             activeViewers: activeViewers,
             reputationValue: reputationValue,
@@ -196,8 +198,9 @@ export class BlueManDialog extends FormApplication {
         };
     }
 
-    activateListeners(html) {
-        super.activateListeners(html);
+    async _onRender(context, options) {
+        await super._onRender(context, options);
+        const html = $(this.element);
         
         const input = html.find('#ai-input')[0];
         if (input && this._savedInputText !== undefined) {
@@ -224,8 +227,10 @@ export class BlueManDialog extends FormApplication {
                 scrollToBottom(); // Пытаемся сразу
                 requestAnimationFrame(scrollToBottom); // После отрисовки DOM-кадра браузером
                 setTimeout(scrollToBottom, 150); // Гарантированно после завершения UI-анимации Foundry
+            } else if (this._savedScrollTop !== undefined) {
+                log.scrollTop = this._savedScrollTop;
             }
-            
+
             // Отслеживаем ручной скролл игрока:
             // Если игрок читает старые сообщения (прокрутил вверх), мы не будем
             // принудительно кидать его вниз, когда окно перерисуется.
@@ -248,7 +253,7 @@ export class BlueManDialog extends FormApplication {
         html.find('[data-border-color]').each((i, el) => {
             const color = el.dataset.borderColor;
             if (color) {
-                if (el.classList.contains('chat-message')) el.style.borderLeftColor = color;
+                if (el.classList.contains('blue-man-message')) el.style.borderLeftColor = color;
                 else el.style.borderColor = color;
             }
         });
@@ -256,28 +261,20 @@ export class BlueManDialog extends FormApplication {
             const color = el.dataset.textColor;
             if (color) el.style.color = color;
         });
+        html.find('[data-rune-font]').each((_, element) => {
+            if (element.dataset.runeFont) element.style.fontFamily = element.dataset.runeFont;
+        });
         html.find('[data-left-pct]').each((i, el) => {
             const pct = el.dataset.leftPct;
             if (pct) el.style.left = `${pct}%`;
         });
 
-        html.find('#send-msg, #dm-send').click((e) => { e.preventDefault(); this._onSendMessage(); });
-        html.find('#ai-input').keydown(e => { if (e.key === "Enter") { e.preventDefault(); this._onSendMessage(); } });
+        html.find('#ai-input').keydown(e => { if (e.key === "Enter" && !e.originalEvent?.isComposing && !e.repeat) { e.preventDefault(); this._onSendMessage(); } });
 
-        // ФИНАЛЬНЫЙ УДАР ПО КНОПКЕ EXEC_ (Силовое перекрашивание через JS)
-        const execBtn = html.find('#dm-send')[0];
-        if (execBtn) {
-            execBtn.style.setProperty('background', '#050505', 'important');
-            execBtn.style.setProperty('background-color', '#050505', 'important');
-            execBtn.style.setProperty('background-image', 'none', 'important');
-            execBtn.style.setProperty('border', '1px solid #ff003c', 'important');
-            execBtn.style.setProperty('color', '#ffffff', 'important');
-        }
-        
         html.find('#dm-whisper').click((e) => {
             e.preventDefault();
             this.isWhisperingState = !this.isWhisperingState;
-            this.render(false);
+            this.render();
         });
 
         html.find('#player-steal').click((e) => {
@@ -294,13 +291,13 @@ export class BlueManDialog extends FormApplication {
         // [NEW] КНОПКА ОТКРЫТИЯ ЖУРНАЛА ЗАДАНИЙ
         html.find('#player-quest-log').click(e => {
             e.preventDefault();
-            new BlueManQuestLog().render(true);
+            new BlueManQuestLog().render({ force: true });
         });
 
         // [NEW] КНОПКА ЧИТЕРА (ПОДСКАЗКА)
         html.find('#player-quest-hint').click(async (e) => {
             e.preventDefault();
-            const questUuid = this.npcToken.document.getFlag(MOD_ID, 'questJournalUuid');
+            const questUuid = BlueManFlagHandler.getQuestUuid(this.npcToken.document);
             if (questUuid) {
                 const doc = await fromUuid(questUuid);
                 if (doc) doc.sheet.render(true);
@@ -311,12 +308,12 @@ export class BlueManDialog extends FormApplication {
             ev.preventDefault();
             const current = this.npcToken.document.getFlag(MOD_ID, 'isNameRevealed') || false;
             await BlueManFlagHandler.set(this.npcToken.document, 'isNameRevealed', !current);
-            this.render(false);
+            this.render();
         });
         
         html.find('#dm-settings').click(ev => {
             ev.preventDefault();
-            new BlueManQuestConfig(this.npcToken.document).render(true);
+            new BlueManQuestConfig(this.npcToken.document).render({ force: true });
         });
 
         html.find('#dm-give-item, button[data-action="trade-open"], #dm-toggle-merchant').click(ev => {
@@ -362,7 +359,7 @@ export class BlueManDialog extends FormApplication {
             await BlueManFlagHandler.unset(this.npcToken.document, 'isNameRevealed'); 
             await BlueManFlagHandler.unset(this.npcToken.document, 'viewers');
             await BlueManFlagHandler.unset(this.npcToken.document, 'reputation'); 
-            this.render(true);
+            this.render({ force: true });
         });
 
         html.find('#dm-attack').click(ev => {
@@ -373,36 +370,39 @@ export class BlueManDialog extends FormApplication {
 
     async _onSendMessage() {
         if (this._submitting) return;
-        const input = this.element.find('#ai-input');
-        const text = input.val().trim();
+        const input = $(this.element).find('#ai-input');
+        const text = String(input.val() ?? '').trim();
         if (!text) return;
         
         this._submitting = true;
         this._savedInputText = ""; 
         input.val('');
 
-        const isWhisper = this.isWhisperingState;
-        const speakerName = isWhisper ? `${this.playerToken.actor.name} (Шепотом)` : this.playerToken.actor.name;
-        
-        const playerMsg = { 
-            speaker: speakerName, 
-            text: text, 
-            isSystem: false,
-            isWhisper: isWhisper,
-            ownerId: game.user.id
-        };
+        try {
+            const result = await BlueManFlagHandler.requestAI(this, text);
+            if (result?.replyUnavailable) {
+                ui.notifications.warn('Реплика записана. Провайдер AI не вернул ответ НПС.');
+            }
+            if (this.rendered) {
+                if (!result) this._restoreUnsentText(text);
+                await this.render();
+            }
+        } catch (error) {
+            this._restoreUnsentText(text);
+            console.error('Blue Man AI | Dialogue failed:', error);
+            ui.notifications.warn('Blue Man AI: реплика не подтверждена.');
 
-        let fullHistory = this.npcToken.document.getFlag(MOD_ID, 'chatHistory') || [];
-        fullHistory.push(playerMsg);
-        
-        this.localHistoryOverride = fullHistory;
-        this.render(false);
-
-        const socialStatus = this.npcToken.document.getFlag(MOD_ID, 'socialStatus') || {};
-        await BlueManFlagHandler.requestAI(this, text, socialStatus, fullHistory);
-        
-        setTimeout(() => { this._submitting = false; }, 500);
+        } finally {
+            this._submitting = false;
+        }
     }
 
-    _updateObject(event, formData) {}
+    _restoreUnsentText(text) {
+        const input = this.element?.querySelector('#ai-input');
+        if (input && !input.value) {
+            input.value = text;
+            this._savedInputText = text;
+        }
+    }
+
 }

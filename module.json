@@ -2,16 +2,16 @@
   "id": "blue-man-ai",
   "title": "Blue Man AI",
   "description": "<p>Интеграция Gemini ИИ для NPC: Живые диалоги, Торговля, Квесты и Оживление мира.</p>",
-  "version": "1.13.2",
+  "version": "1.14.2",
   "socket": true,
   "url": "https://github.com/blue-man-lex/blue-man-ai",
   "manifest": "https://raw.githubusercontent.com/blue-man-lex/blue-man-ai/main/module.json",
-  "download": "https://github.com/blue-man-lex/blue-man-ai/releases/download/1.13.2/blue-man-ai.zip",
+  "download": "https://github.com/blue-man-lex/blue-man-ai/releases/download/1.14.2/blue-man-ai.zip",
   "readme": "https://github.com/blue-man-lex/blue-man-ai/blob/main/README.md",
   "bugs": "https://github.com/blue-man-lex/blue-man-ai/issues",
   "compatibility": {
     "minimum": "12",
-    "verified": "13"
+    "verified": "14"
   },
   "authors": [
     {
@@ -25,21 +25,23 @@
   "styles": [
     "styles/style.css"
   ],
+  "flags": {},
   "relationships": {
-    "systems": [
+    "requires": [
       {
-        "id": "dnd5e",
-        "type": "system",
+        "id": "socketlib",
+        "type": "module",
         "compatibility": {
-          "minimum": "4.0.0"
+          "minimum": "1.1.4"
         }
-      },
+      }
+    ],
+    "recommends": [
       {
-        "id": "cyberpunk-red-core",
-        "type": "system",
-        "compatibility": {}
+        "id": "polyglot",
+        "type": "module",
+        "reason": "Отображает незнакомую речь рунами в диалогах Blue Man AI."
       }
     ]
-  },
-  "flags": {}
+  }
 }

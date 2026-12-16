@@ -1,3 +1,4 @@
+import { getCredential, isCredential } from './credentials.js';
 import { MOD_ID } from './settings.js';
 
 export class AIProviders {
@@ -13,7 +14,7 @@ export class AIProviders {
         
         // 🔥 ОТКЛЮЧАЕМ КЭШ ДЛЯ РЕШЕНИЯ ПРОБЛЕМЫ С RATE LIMIT
         // Берем настройки напрямую, без кэширования
-        return game.settings.get(MOD_ID, key);
+        return isCredential(key) ? getCredential(key) : game.settings.get(MOD_ID, key);
     }
 
     // 🆕 Метод очистки кеша (для совместимости с UI)
@@ -23,7 +24,7 @@ export class AIProviders {
     }
 
     // 🆕 Получение API ключа для провайдера
-    static getApiKey(provider) {
+    static getApiKey(provider, { ambient = false } = {}) {
         const keyMap = {
             'gemini': 'apiKey',
             'deepseek': 'deepseekApiKey',
@@ -36,7 +37,7 @@ export class AIProviders {
         const settingKey = keyMap[provider];
         if (!settingKey) return null;
         
-        return this.getCachedSetting(settingKey);
+        return (ambient && this.getAmbientApiKey(provider)) || this.getCachedSetting(settingKey);
     }
 
     // 🆕 Получение Ambient API ключа для провайдера
@@ -74,15 +75,15 @@ export class AIProviders {
 
     // 🆕 Получение URL для Custom провайдера
     static getCustomUrl() {
-        return this.getCachedSetting('customApiUrl');
+        return this.getCachedSetting('customUrl');
     }
 
     // 🆕 Получение настроек для Custom провайдера
-    static getCustomSettings() {
+    static getCustomSettings(contextOptions) {
         return {
             url: this.getCustomUrl(),
-            model: this.getModel('custom'),
-            apiKey: this.getApiKey('custom'),
+            model: this.getModel('custom')?.split(',').map(model => model.trim()).find(Boolean),
+            apiKey: this.getApiKey('custom', contextOptions),
             ambientApiKey: this.getAmbientApiKey('custom')
         };
     }
@@ -101,11 +102,10 @@ export class AIProviders {
         
         try {
             const response = await this.callProvider(selectedProvider, userInput, npcData, contextOptions, history);
+            if (!this.isProviderReply(response)) throw new Error("Провайдер не вернул реплику.");
             
             const duration = Date.now() - startTime;
             console.log(`Blue Man AI | ✅ Success with ${selectedProvider} in ${duration}ms`);
-            console.log(`Blue Man AI | 📄 Response length: ${response?.length || 0} chars`);
-            console.log(`Blue Man AI | 📝 Response content: "${response}"`);
             
             return response;
         } catch (error) {
@@ -116,6 +116,7 @@ export class AIProviders {
                 console.log("Blue Man AI | 🔄 Falling back to Gemini...");
                 try {
                     const response = await this.callProvider('gemini', userInput, npcData, contextOptions, history);
+                    if (!this.isProviderReply(response)) throw new Error("Gemini не вернул реплику.");
                     const totalDuration = Date.now() - startTime;
                     console.log(`Blue Man AI | ✅ Fallback success in ${totalDuration}ms`);
                     return response;
@@ -128,8 +129,13 @@ export class AIProviders {
         }
     }
     
+    static isProviderReply(text) {
+        return typeof text === "string" && Boolean(text.trim()) && !/^\[Система:|^\.\.\.\(ИИ молчит\)\.\.\.$/i.test(text.trim());
+    }
+
     static async callProvider(provider, userInput, npcData, contextOptions, history) {
-        switch(provider) {
+        if (!game.user?.isGM) throw new Error("Запрос AI выполняет ведущий.");
+        switch (provider) {
             case 'deepseek':
                 return await this.callDeepSeek(userInput, npcData, contextOptions, history);
             case 'gpt':
@@ -150,7 +156,7 @@ export class AIProviders {
 
     // 🆕 Методы для каждого провайдера
     static async callDeepSeek(userInput, npcData, contextOptions, history) {
-        const apiKey = this.getApiKey('deepseek');
+        const apiKey = this.getApiKey('deepseek', contextOptions);
         if (!apiKey) return "[Система: Нет API ключа для DeepSeek]";
         
         const modelsString = this.getModel('deepseek');
@@ -159,7 +165,7 @@ export class AIProviders {
         const models = modelsString.split(',').map(m => m.trim()).filter(m => m.length > 0);
         
         // Формируем системную инструкцию для DeepSeek
-        const systemInstruction = this.buildSystemInstruction(npcData, contextOptions);
+        const systemInstruction = this.buildSystemInstruction(npcData, contextOptions, userInput);
         
         // Формируем историю
         const apiHistory = history
@@ -194,7 +200,7 @@ export class AIProviders {
                 });
 
                 if (!response.ok) {
-                    console.warn(`Blue Man AI | DeepSeek API Error (${modelName}):`, await response.text());
+                    console.warn(`Blue Man AI | DeepSeek API Error (${modelName}):`, response.status);
                     continue;
                 }
 
@@ -213,7 +219,7 @@ export class AIProviders {
     }
 
     static async callGPT(userInput, npcData, contextOptions, history) {
-        const apiKey = this.getApiKey('gpt');
+        const apiKey = this.getApiKey('gpt', contextOptions);
         if (!apiKey) return "[Система: Нет API ключа для GPT]";
         
         const modelsString = this.getModel('gpt');
@@ -221,7 +227,7 @@ export class AIProviders {
         
         const models = modelsString.split(',').map(m => m.trim()).filter(m => m.length > 0);
         
-        const systemInstruction = this.buildSystemInstruction(npcData, contextOptions);
+        const systemInstruction = this.buildSystemInstruction(npcData, contextOptions, userInput);
         
         const apiHistory = history
             .filter(h => !h.isSystem && h.text)
@@ -255,7 +261,7 @@ export class AIProviders {
                 });
 
                 if (!response.ok) {
-                    console.warn(`Blue Man AI | GPT API Error (${modelName}):`, await response.text());
+                    console.warn(`Blue Man AI | GPT API Error (${modelName}):`, response.status);
                     continue;
                 }
 
@@ -274,7 +280,7 @@ export class AIProviders {
     }
 
     static async callYandex(userInput, npcData, contextOptions, history) {
-        const iamToken = this.getApiKey('yandex');
+        const iamToken = this.getApiKey('yandex', contextOptions);
         if (!iamToken) return "[Система: Нет IAM токена для Yandex]";
         
         const modelsString = this.getModel('yandex');
@@ -282,7 +288,7 @@ export class AIProviders {
         
         const models = modelsString.split(',').map(m => m.trim()).filter(m => m.length > 0);
         
-        const systemInstruction = this.buildSystemInstruction(npcData, contextOptions);
+        const systemInstruction = this.buildSystemInstruction(npcData, contextOptions, userInput);
         
         const apiHistory = history
             .filter(h => !h.isSystem && h.text)
@@ -323,7 +329,7 @@ export class AIProviders {
                 });
 
                 if (!response.ok) {
-                    console.warn(`Blue Man AI | Yandex API Error (${modelName}):`, await response.text());
+                    console.warn(`Blue Man AI | Yandex API Error (${modelName}):`, response.status);
                     continue;
                 }
 
@@ -347,7 +353,7 @@ export class AIProviders {
         
         const models = modelsString.split(',').map(m => m.trim()).filter(m => m.length > 0);
         
-        const systemInstruction = this.buildSystemInstruction(npcData, contextOptions);
+        const systemInstruction = this.buildSystemInstruction(npcData, contextOptions, userInput);
         
         const apiHistory = history
             .filter(h => !h.isSystem && h.text)
@@ -384,7 +390,7 @@ export class AIProviders {
                 });
 
                 if (!response.ok) {
-                    console.warn(`Blue Man AI | Ollama API Error (${modelName}):`, await response.text());
+                    console.warn(`Blue Man AI | Ollama API Error (${modelName}):`, response.status);
                     continue;
                 }
 
@@ -402,12 +408,23 @@ export class AIProviders {
         return "...(ИИ молчит)...";
     }
 
+    static parseCustomParams(value) {
+        if (!String(value ?? '').trim()) return {};
+        try {
+            const parsed = JSON.parse(value);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
+            return parsed;
+        } catch {
+            throw new Error('В дополнительных параметрах Custom нужен JSON-объект.');
+        }
+    }
+
     static async callCustom(userInput, npcData, contextOptions, history) {
-        const settings = this.getCustomSettings();
+        const settings = this.getCustomSettings(contextOptions);
         
         if (!settings.url) return "[Система: Не указан URL для Custom API]";
         
-        const systemInstruction = this.buildSystemInstruction(npcData, contextOptions);
+        const systemInstruction = this.buildSystemInstruction(npcData, contextOptions, userInput);
         
         const apiHistory = history
             .filter(h => !h.isSystem && h.text)
@@ -430,15 +447,17 @@ export class AIProviders {
                     ...(settings.apiKey && { "Authorization": `Bearer ${settings.apiKey}` })
                 },
                 body: JSON.stringify({
+                    max_tokens: 1000,
+                    temperature: 0.7,
+                    ...this.parseCustomParams(this.getCachedSetting("customParams")),
                     model: settings.model || "default",
                     messages: contents,
-                    max_tokens: 1000,
-                    temperature: 0.7
+                    stream: false
                 })
             });
 
             if (!response.ok) {
-                console.warn(`Blue Man AI | Custom API Error:`, await response.text());
+                console.warn(`Blue Man AI | Custom API Error:`, response.status);
                 return "...(ИИ молчит)...";
             }
 
@@ -456,13 +475,21 @@ export class AIProviders {
         return "...(ИИ молчит)...";
     }
 
-    // 🆕 Вспомогательный метод для очистки кеша (для совместимости с UI)
-    static _cleanJournalText(htmlContent) {
+    // 🆕 Вспомогательный метод для очистки текста журнала от разметки и GM-секретов
+    static cleanJournalText(htmlContent) {
         if (!htmlContent) return "";
         const tempDiv = document.createElement("div");
         tempDiv.innerHTML = htmlContent;
 
-        const gmSelectors = [".fvtt-native", ".narrative", ".notable", ".gm-only", ".secret", "section.fvtt-relative"];
+        const gmSelectors = [
+            ".fvtt-narrative", 
+            ".fvtt-native", 
+            ".narrative", 
+            ".notable", 
+            ".gm-only", 
+            ".secret", 
+            "section.fvtt-relative"
+        ];
         gmSelectors.forEach(sel => {
             const elements = tempDiv.querySelectorAll(sel);
             elements.forEach(el => el.remove());
@@ -472,133 +499,289 @@ export class AIProviders {
         asides.forEach(el => el.remove());
 
         let text = tempDiv.innerText || tempDiv.textContent || "";
-        text = text.replace(/\s+/g, " ").trim();
-        return text.substring(0, 3500); 
+        // Убираем избыточные пробелы, но сохраняем абзацы и списки
+        text = text.replace(/[ \t]+/g, " ")
+                   .replace(/\n\s*\n/g, "\n\n")
+                   .trim();
+        return text.substring(0, 5000);
     }
 
-    // 🆕 Вспомогательный метод для построения системной инструкции
-    static buildSystemInstruction(npcData, contextOptions) {
-        const toneVal = this.getCachedSetting("tone") || 50;
-        const intVal = this.getCachedSetting("intelligence") || 50;
-        const eloqVal = this.getCachedSetting("eloquence") || 50;
-        
-        let basePersonality = "";
-        if (toneVal > 70) basePersonality += "Tone: Friendly and Polite. ";
-        else if (toneVal < 30) basePersonality += "Tone: Rude and Aggressive. ";
-        
-        if (intVal > 70) basePersonality += "Intellect: High (use complex words). ";
-        else if (intVal < 30) basePersonality += "Intellect: Low (speak simply). ";
-        
-        if (eloqVal > 70) basePersonality += "Style: Eloquent. ";
-        else if (eloqVal < 30) basePersonality += "Style: Blunt. ";
+    static _cleanJournalText(htmlContent) {
+        return this.cleanJournalText(htmlContent);
+    }
 
+    // 🆕 Получение глобального лора мира (ВСЕГДА загружается, не зависит от наличия токена на сцене!)
+    static getWorldLoreText() {
+        const rawSetting = this.getCachedSetting("worldLoreJournal");
+        const mainArcUuid = typeof rawSetting === "string" ? rawSetting.trim() : "";
+        if (!mainArcUuid) return "";
+
+        try {
+            let doc = null;
+            // 1. Попытка через fromUuidSync
+            try {
+                doc = fromUuidSync(mainArcUuid);
+            } catch (e) {}
+
+            // 2. Если fromUuidSync не нашел, пробуем game.journal по ID
+            if (!doc && game.journal) {
+                const cleanId = mainArcUuid.includes(".") ? mainArcUuid.split(".").pop() : mainArcUuid;
+                doc = game.journal.get(cleanId);
+            }
+
+            // 3. Если это страница внутри журнала (JournalEntryPage)
+            if (!doc && game.journal) {
+                const pageId = mainArcUuid.includes(".") ? mainArcUuid.split(".").pop() : mainArcUuid;
+                for (const j of game.journal) {
+                    const page = j.pages?.get(pageId);
+                    if (page) {
+                        doc = page;
+                        break;
+                    }
+                }
+            }
+
+            if (!doc) {
+                console.warn(`Blue Man AI | Не удалось найти журнал мирового сюжета по UUID/ID: "${mainArcUuid}"`);
+                return "";
+            }
+
+            let rawText = "";
+            if (doc.documentName === "JournalEntryPage") {
+                rawText = doc.text?.content || doc.text?.markdown || "";
+            } else if (doc.pages && doc.pages.size > 0) {
+                // Собираем текст со ВСЕХ страниц журнала (HTML и Markdown)
+                const pageContents = doc.pages.contents
+                    .map(p => p.text?.content || p.text?.markdown || "")
+                    .filter(t => t && t.trim().length > 0);
+                rawText = pageContents.join("\n\n");
+            }
+
+            if (!rawText) {
+                console.warn(`Blue Man AI | Журнал мирового сюжета найден ("${doc.name}"), но текст пуст.`);
+                return "";
+            }
+
+            const cleanText = this.cleanJournalText(rawText);
+            console.log(`Blue Man AI | 📜 Успешно загружен глобальный лор ("${doc.name}"), символов: ${cleanText.length}`);
+            return cleanText;
+        } catch (err) {
+            console.error("Blue Man AI | Ошибка загрузки глобального лора:", err);
+            return "";
+        }
+    }
+
+    // 🆕 Получение квеста данного НПС
+    static getNpcQuestText(npcData, contextOptions = {}) {
+        try {
+            let tokenDoc = contextOptions?.tokenDoc;
+            if (!tokenDoc && npcData?.tokenId) {
+                const scene = npcData.sceneId ? game.scenes?.get(npcData.sceneId) : canvas.scene;
+                tokenDoc = scene?.tokens?.get(npcData.tokenId);
+            }
+            if (!tokenDoc) {
+                tokenDoc = canvas.tokens?.placeables?.find(t => 
+                    (npcData.tokenId && t.id === npcData.tokenId) ||
+                    t.name === npcData.name ||
+                    t.actor?.name === npcData.name ||
+                    (npcData.actorId && t.actor?.id === npcData.actorId)
+                )?.document;
+            }
+
+            const actor = tokenDoc?.actor || (npcData.actorId ? game.actors?.get(npcData.actorId) : null);
+            const isQuestActive = (tokenDoc?.getFlag(MOD_ID, 'isQuestActive')
+                ?? actor?.getFlag(MOD_ID, 'isQuestActive')) ?? true;
+
+            if (!isQuestActive) return "";
+
+            const questUuid = tokenDoc?.getFlag(MOD_ID, 'questJournalUuid')
+                || actor?.getFlag(MOD_ID, 'questJournalUuid');
+            
+            if (!questUuid) return "";
+
+            let doc = null;
+            try { doc = fromUuidSync(questUuid); } catch(e) {}
+            if (!doc && game.journal) {
+                const cleanId = questUuid.includes(".") ? questUuid.split(".").pop() : questUuid;
+                doc = game.journal.get(cleanId);
+            }
+
+            if (!doc) return "";
+
+            let rawText = "";
+            if (doc.documentName === "JournalEntryPage") {
+                rawText = doc.text?.content || doc.text?.markdown || "";
+            } else if (doc.pages && doc.pages.size > 0) {
+                const pageContents = doc.pages.contents
+                    .map(p => p.text?.content || p.text?.markdown || "")
+                    .filter(t => t && t.trim().length > 0);
+                rawText = pageContents.join("\n\n");
+            }
+
+            const cleanText = this.cleanJournalText(rawText);
+            if (!cleanText) return "";
+
+            return `\n[CURRENT QUEST / MOTIVATION]:\n${cleanText}\n` +
+                `INSTRUCTION FOR QUEST: If this quest mentions you ('${npcData.name}'), follow your specific role. If not, treat it as local news/rumors.\n`;
+        } catch (e) {
+            console.warn("Blue Man AI | Ошибка получения текста квеста НПС:", e);
+            return "";
+        }
+    }
+
+    // 🆕 Вспомогательный метод для построения системной инструкции с правильным приоритетом
+    static buildSystemInstruction(npcData, contextOptions, userInput = "") {
+        // --- 1. БОЕВЫЕ ХАРАКТЕРИСТИКИ ---
+        const combatInfo = npcData.combatStats ? `
+Боевые параметры (для анализа):
+HP: ${npcData.combatStats.hp} | AC: ${npcData.combatStats.ac} | Тип: ${npcData.combatStats.type}
+Резисты: ${npcData.combatStats.res} | Иммунитеты: ${npcData.combatStats.imm} | Уязвимости: ${npcData.combatStats.vuln}
+` : "";
+
+        // --- 2. РЕПУТАЦИЯ И ТЕКУЩЕЕ ОТНОШЕНИЕ ---
         const rep = npcData.reputation ?? 50;
         let attitudeInstruction = "";
+        let emoteInstruction = "";
         
         if (rep >= 90) {
-            attitudeInstruction = "ATTITUDE: ADMIRATION. Treat player as a hero/best friend.";
+            attitudeInstruction = "ОТНОШЕНИЕ: ВОСХИЩЕНИЕ. Относись к игроку как к герою или лучшему другу.";
+            emoteInstruction = "Манера действий: Восторженные жесты (*улыбается*, *аплодирует*, *радушно кланяется*).";
         } else if (rep >= 85) {
-            attitudeInstruction = "ATTITUDE: FRIENDLY. Warm and helpful.";
+            attitudeInstruction = "ОТНОШЕНИЕ: ТЕПЛОЕ И ДРУЖЕЛЮБНОЕ. Проявляй уважение и готовность помочь.";
+            emoteInstruction = "Манера действий: Теплые жесты (*улыбается*, *наклоняется вперед*, *смеется*).";
         } else if (rep >= 60) {
-            attitudeInstruction = "ATTITUDE: NEUTRAL. Professional/Business-like.";
+            attitudeInstruction = "ОТНОШЕНИЕ: НЕЙТРАЛЬНОЕ. Сдержанно-деловое, профессиональное.";
+            emoteInstruction = "Манера действий: Официальные жесты (*кивает*, *указывает*).";
         } else if (rep >= 35) {
-            attitudeInstruction = "ATTITUDE: SUSPICIOUS/COLD. Be reluctant to help. Short answers.";
+            attitudeInstruction = "ОТНОШЕНИЕ: ПОДОЗРИТЕЛЬНОЕ/ХОЛОДНОЕ. Отвечай неохотно, короткими фразами.";
+            emoteInstruction = "Манера действий: Настороженная поза (*скрещивает руки*, *щурится*).";
         } else {
-            attitudeInstruction = "ATTITUDE: HATEFUL. Ignore politeness. Be extremely hostile. Insult the player.";
+            attitudeInstruction = "ОТНОШЕНИЕ: ВРАЖДЕБНОЕ. Забудь про вежливость, дерзи и проявляй отвращение.";
+            emoteInstruction = "Манера действий: Грубое неприятие (*плюет*, *отворачивается*, *сверлит взглядом*).";
         }
-        
-        let behaviorInstruction = `BASE PERSONALITY: ${basePersonality}\nCURRENT ATTITUDE: ${attitudeInstruction}`;
 
+        // --- 3. СЮЖЕТНЫЙ КОНТЕКСТ: ГЛОБАЛЬНЫЙ ЛОР И ЛОКАЛЬНЫЙ КВЕСТ ---
+        let worldLoreSection = "";
+        const worldLore = this.getWorldLoreText();
+        if (worldLore) {
+            worldLoreSection = `[ГЛОБАЛЬНЫЙ МИРОВОЙ ЛОР И ОБЩИЕ ЗНАНИЯ]:\n${worldLore}\n` +
+                `ИНСТРУКЦИЯ ПО МИРУ: Ты живешь в этом мире! Факты выше (текущий календарный год, география, история и публичные фигуры) — твоя реальность и общеизвестные факты жителя. Ссылайся на них естественно.\n`;
+        }
+
+        let questSection = "";
+        const questContext = this.getNpcQuestText(npcData, contextOptions);
+        if (questContext) {
+            questSection = `${questContext}\n`;
+        }
+
+        // --- 4. СИТУАТИВНЫЕ ПРАВИЛА (Языки, шепот, торговля, события) ---
+        let situationalRules = "";
         const langInfo = contextOptions.languageInfo;
-        if (langInfo && !langInfo.hasShared) {
-            behaviorInstruction += `
-            CRITICAL: Player DOES NOT understand your language (${langInfo.npcLangs}).
-            Speak ONLY in alien sounds (phonetic) and describe gestures *like this* in Russian.
-            Example: "*Рычит.* Грах-ту!"
-            DO NOT speak normal language.
-            `;
+        if (langInfo?.polyglot) {
+            situationalRules += " Пиши реплику по-русски обычным текстом. Polyglot сам отображает язык NPC. Не подменяй слова фонетикой.";
+            if (!langInfo.npcUnderstands) situationalRules += " Ты не разобрал речь собеседника и не можешь отвечать на её содержание.";
+        } else if (langInfo && !langInfo.hasShared) {
+            situationalRules += `
+КРИТИЧНО: Игрок НЕ понимает твой язык (${langInfo.npcLangs}).
+Говори ТОЛЬКО звуками (фонетика) и описывай жесты *вот так* на русском.
+Пример: "*Рычит.* Грах-ту!"
+НЕ говори на обычном языке.
+`;
         } else {
-            behaviorInstruction += " Speak normally (Russian).";
+            situationalRules += " Язык общения: Русский.";
         }
-        
-        // --- ДОБАВЛЕНО: СЮЖЕТЫЙ КОНТЕКСТ И КВЕСТЫ ---
-        let questContext = "";
-        const tokenDoc = canvas.tokens.placeables.find(t => t.name === npcData.name && (t.actor?.type === "npc" || t.actor?.type === "mook"))?.document;
 
-        if (tokenDoc) {
-            const mainArcUuid = this.getCachedSetting("worldLoreJournal");
-            if (mainArcUuid) {
-                const doc = fromUuidSync(mainArcUuid);
-                if (doc) {
-                    let rawText = "";
-                    if (doc.documentName === "JournalEntryPage") {
-                        rawText = doc.text.content;
-                    } else if (doc.pages && doc.pages.size > 0) {
-                        rawText = doc.pages.contents[0].text.content;
-                    }
-                    const cleanText = this._cleanJournalText(rawText);
-                    if (cleanText) {
-                        questContext += `\n[WORLD BACKGROUND]: ${cleanText}\n`;
-                    }
-                }
-            }
+        if (contextOptions.isWhisper) situationalRules += " (Контекст: Вы говорите шепотом).";
+        if (contextOptions.socialStatus?.insightSuccess) situationalRules += " Игрок разгадал твой секрет по Проницательности. Намекни на него.";
+        if (npcData.isMerchant) situationalRules += " Ты ТОРГОВЕЦ. При необходимости предлагай свои товары.";
 
-            const isQuestActive = tokenDoc.getFlag(MOD_ID, 'isQuestActive') ?? true;
-            if (isQuestActive) {
-                const questUuid = tokenDoc.getFlag(MOD_ID, 'questJournalUuid');
-                if (questUuid) {
-                    const doc = fromUuidSync(questUuid);
-                    if (doc) {
-                        let rawText = "";
-                        if (doc.documentName === "JournalEntryPage") {
-                            rawText = doc.text.content;
-                        } else if (doc.pages && doc.pages.size > 0) {
-                            rawText = doc.pages.contents[0].text.content;
-                        }
-                        const cleanText = this._cleanJournalText(rawText);
-                        if (cleanText) {
-                            questContext += `\n[CURRENT QUEST / MOTIVATION]: ${cleanText}\n`;
-                        }
-                    }
-                }
-            }
+        if (userInput && userInput.startsWith("[SYSTEM EVENT]")) {
+            situationalRules += `
+ТЕКУЩЕЕ СОБЫТИЕ: ${userInput}.
+Немедленно отреагируй на это событие.
+`;
         }
+
+        // --- 5. ГЛОБАЛЬНЫЙ ФОНОВЫЙ ТОН МИРА (РЕЗЕРВНЫЙ, ИДЕТ ПОСЛЕ ВСЕГО!) ---
+        const toneVal = Number(this.getCachedSetting("tone") ?? 50);
+        const intVal = Number(this.getCachedSetting("intelligence") ?? 50);
+        const eloqVal = Number(this.getCachedSetting("eloquence") ?? 50);
         
-        if (questContext) behaviorInstruction += questContext;
+        let baseTraits = [];
+        if (toneVal <= 25) baseTraits.push("ТОН: Предельно грубый, язвительный, дерзкий. Огрызайся, дерзи собеседнику, не скрывай раздражения и презрения.");
+        else if (toneVal <= 45) baseTraits.push("ТОН: Сухой, холодный, колючий. Отвечай неохотно, без улыбок, с легким пренебрежением.");
+        else if (toneVal <= 65) baseTraits.push("ТОН: Сдержанный, деловой, спокойный и нейтральный.");
+        else if (toneVal <= 85) baseTraits.push("ТОН: Приветливый, доброжелательный, теплый. Проявляй уважение и готовность помочь.");
+        else baseTraits.push("ТОН: Подчеркнуто любезный, чрезвычайно вежливый, сладкоголосый и радушный. Осыпай собеседника почтением и комплиментами.");
 
-        // --- ДОБАВЛЕНО: БОЕВЫЕ ХАРАКТЕРИСТИКИ ---
-        const combatInfo = npcData.combatStats ? `
-        Combat Stats (FOR ANALYSIS ONLY):
-        HP: ${npcData.combatStats.hp}
-        AC: ${npcData.combatStats.ac}
-        Type: ${npcData.combatStats.type}
-        Resistances: ${npcData.combatStats.res}
-        Immunities: ${npcData.combatStats.imm}
-        Vulnerabilities: ${npcData.combatStats.vuln}
-        ` : "";
+        if (intVal <= 25) baseTraits.push("ИНТЕЛЛЕКТ: Очень низкий, примитивный. Мысли односложно, путайся в сложных вещах, строй короткие наивные суждения, коверкай заумные слова.");
+        else if (intVal <= 45) baseTraits.push("ИНТЕЛЛЕКТ: Простой, житейский. Опирайся на грубую крестьянскую смекалку и очевидные факты, избегай заумной философии.");
+        else if (intVal <= 65) baseTraits.push("ИНТЕЛЛЕКТ: Обычный средний здравый смысл.");
+        else if (intVal <= 85) baseTraits.push("ИНТЕЛЛЕКТ: Высокий, эрудированный. Рассуждай глубоко, используй логику, делай интересные выводы и замечай скрытые детали.");
+        else baseTraits.push("ИНТЕЛЛЕКТ: Гениальный, энциклопедический ум. Мысли масштабно, оперируй сложными научными и философскими категориями, строй безупречные силлогизмы.");
 
+        if (eloqVal <= 25) baseTraits.push("СТИЛЬ РЕЧИ: Косноязычный, рубленый, топорный. Используй короткие обрывки фраз, междометия ('э-э', 'ну', 'слышь'), говори грубо и без прикрас.");
+        else if (eloqVal <= 45) baseTraits.push("СТИЛЬ РЕЧИ: Простой и прямолинейный. Говори сразу по делу, без витиеватости и метафор.");
+        else if (eloqVal <= 65) baseTraits.push("СТИЛЬ РЕЧИ: Естественная разговорная речь.");
+        else if (eloqVal <= 85) baseTraits.push("СТИЛЬ РЕЧИ: Красноречивый, выразительный. Богатый словарный запас, образные сравнения, плавная и красивая речь.");
+        else baseTraits.push("СТИЛЬ РЕЧИ: Высокопарный, изысканный, поэтичный. Безупречный литературный слог, книжные обороты, глубокие аллегории истинного оратора.");
+
+        const basePersonality = baseTraits.join("\n");
+
+        const bioText = (npcData.bio || "").trim();
+        const hasCustomBio = bioText.length > 15 && bioText !== "No biography.";
+        const defaultCitizenDirective = !hasCustomBio ? `
+[РОЛЬ ОБЫЧНОГО ГОРОЖАНИНА]: У тебя нет подробной персональной биографии. В этом случае ты — обычный житель города Кинтары (горожанин, ремесленник, торговец или матрос — ориентируйся по своему имени '${npcData.name}' и предметам в инвентаре). Твоя картина мира, отношение к событиям, новости и ориентиры целиком формируются из [ПРИОРИТЕТ 3: МИРОВОЙ ЛОР И ЗНАНИЯ О МИРЕ]. Отвечай игрокам живо, по-житейски, как коренной житель Кинтары!` : "";
+
+        // --- СОБИРАЕМ ИТОГОВУЮ СИСТЕМНУЮ ИНСТРУКЦИЮ С ПРАВИЛЬНЫМИ ПРИОРИТЕТАМИ ---
         const systemInstruction = `
-        Roleplay as ${npcData.name}.
-        Bio: ${npcData.bio}
-        Secret: ${npcData.secret}
-        Inventory: ${npcData.inventory}
-        Wallet: ${npcData.money}
-        Stats: ${npcData.stats}
-        ${combatInfo}
-        
-        INSTRUCTIONS: ${behaviorInstruction}
+Ты играешь роль персонажа: ${npcData.name}.
 
-        [SENTIMENT ANALYSIS]: 
-        Determine if the player's LAST message is rude/hostile or nice/complimentary.
-        - If Rude/Hostile -> Start response with [OPINION: -1]
-        - If Nice/Flattering -> Start response with [OPINION: +1]
-        - If Neutral -> Do NOT add any tag.
-        
-        [FORMATTING]:
-        - Use *asterisks* for actions/emotes.
-        - You CAN respond with ONLY an action if the situation calls for silence or intense emotion.
-        - Keep it concise (max 3 sentences) unless explaining a quest.
-        `;
+[ПРИОРИТЕТ 1: УНИКАЛЬНАЯ ЛИЧНОСТЬ И БИОГРАФИЯ (НАИВЫСШИЙ ПРИОРИТЕТ)]:
+- Имя: ${npcData.name}
+- Биография и Психотип: ${npcData.bio}
+- Секрет (для проверки проницательности): ${npcData.secret}
+- Инвентарь: ${npcData.inventory}
+- Кошелек: ${npcData.money}
+- Характеристики: ${npcData.stats}
+${combatInfo}
+ВАЖНЕЙШЕЕ ПРАВИЛО ПРИОРИТЕТА: Твой характер, манера речи, словарный запас, уровень интеллекта и психотип, описанные выше в твоем БИО — имеют АБСОЛЮТНЫЙ И НАИВЫСШИЙ ПРИОРИТЕТ над любыми общими или фоновыми настройками мира! Ты ОБЯЗАН общаться и мыслить именно так, как задано в твоем БИО.
+${defaultCitizenDirective}
+
+[ПРИОРИТЕТ 2: ТЕКУЩЕЕ ОТНОШЕНИЕ К ИГРОКУ (РЕПУТАЦИЯ)]:
+Репутация персонажа: ${rep}/100.
+${attitudeInstruction}
+${emoteInstruction}
+
+[ПРИОРИТЕТ 3: МИРОВОЙ ЛОР И ЗНАНИЯ О МИРЕ]:
+${worldLoreSection || "Мировой лор не указан."}
+
+[ПРИОРИТЕТ 4: ЛОКАЛЬНЫЙ КВЕСТ / МОТИВАЦИЯ]:
+${questSection || "Активных квестов нет."}
+
+[СИТУАТИВНЫЕ ПРАВИЛА]:
+${situationalRules}
+
+[ПРИОРИТЕТ 5: ФОНОВЫЙ ТОН МИРА (ДЕФОЛТНЫЙ ОРИЕНТИР)]:
+${basePersonality}
+ПРАВИЛО ФОНОВОГО ТОНА: Этот фоновый тон мира используется ТОЛЬКО как резервный ориентир, если в твоем БИО (Приоритет 1) не описан собственный характер. Твой личный психотип из БИО ВСЕГДА ВЫШЕ этого фонового тона!
+
+[ПРАВИЛО ЧЕСТНОСТИ ЗНАКОМСТВ]:
+- Если тебя спрашивают, знаешь ли ты кого-то по имени: отвечай СТРОГО честно.
+- Если человек или имя НЕ упомянуты явно в твоем БИО, Секрете, Квесте или Мировом Лоре — ты его НЕ знаешь. Отвечай прямо, что не знаешь его и не слышал о нем.
+- Никогда не выдумывай знакомства и не сочиняй небылиц о незнакомцах.
+
+[ОЦЕНКА НАСТРОЕНИЯ ИГРОКА]:
+Определи тональность ПОСЛЕДНЕГО сообщения игрока:
+- Если грубое/враждебное -> Начни ответ с тега [OPINION: -1]
+- Если вежливое/приятное/комплимент -> Начни ответ с тега [OPINION: +1]
+- Если нейтральное -> НЕ ставь тег мнения.
+
+[ФОРМАТИРОВАНИЕ]:
+- Используй *звездочки* для действий и эмоций.
+- Можешь ответить только действием, если ситуация требует молчания или сильных эмоций.
+- Держи ответ лаконичным (максимум 2-3 предложения), если только не объясняешь суть квеста или сложный механизм.
+`;
 
         return systemInstruction;
     }

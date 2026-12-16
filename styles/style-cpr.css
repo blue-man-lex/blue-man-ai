@@ -10,7 +10,7 @@
 /* ==========================================
    АНИМАЦИИ
    ========================================== */
-@keyframes cyb-blink {
+@keyframes blue-man-ai-cyb-blink {
 
     0%,
     49% {
@@ -23,7 +23,7 @@
     }
 }
 
-@keyframes cyb-scanline {
+@keyframes blue-man-ai-cyb-scanline {
     0% {
         left: -50%;
     }
@@ -48,7 +48,7 @@
    Используем максимальную специфичность
    ========================================== */
 
-.app.window-app.blue-man-ai-window {
+.application.blue-man-ai-window {
     background: #050505 !important;
     background-image: none !important;
     border: 1px solid #ff003c !important;
@@ -57,7 +57,7 @@
 }
 
 /* 1a. ШАПКА ОКНА */
-.app.window-app.blue-man-ai-window .window-header {
+.application.blue-man-ai-window .window-header {
     background: #0a0a0c !important;
     background-image: none !important;
     border-bottom: 2px solid #ff003c !important;
@@ -69,36 +69,36 @@
     letter-spacing: 3px !important;
 }
 
-.app.window-app.blue-man-ai-window .window-header .window-title {
+.application.blue-man-ai-window .window-header .window-title {
     color: #ff003c !important;
 }
 
-.app.window-app.blue-man-ai-window .window-header .window-title::before {
+.application.blue-man-ai-window .window-header .window-title::before {
     content: 'SYS>';
     color: #fff;
     font-size: 0.8em;
     margin-right: 8px;
-    animation: cyb-blink 1s infinite;
+    animation: blue-man-ai-cyb-blink 1s infinite;
 }
 
 /* Кнопка закрытия и все ссылки в шапке */
-.app.window-app.blue-man-ai-window .window-header a,
-.app.window-app.blue-man-ai-window .window-header .close,
-.app.window-app.blue-man-ai-window .window-header .header-button {
+.application.blue-man-ai-window .window-header a,
+.application.blue-man-ai-window .window-header .close,
+.application.blue-man-ai-window .window-header .header-button {
     color: #ff003c !important;
     background: none !important;
     background-image: none !important;
 }
 
 /* 1b. УГОЛОК РЕСАЙЗА */
-.app.window-app.blue-man-ai-window .window-resizable-handle {
+.application.blue-man-ai-window .window-resize-handle {
     background: none !important;
     background-image: none !important;
     border: none !important;
     opacity: 0.5;
 }
 
-.app.window-app.blue-man-ai-window .window-resizable-handle::after {
+.application.blue-man-ai-window .window-resize-handle::after {
     content: '//';
     color: #ff003c;
     font-family: monospace;
@@ -109,7 +109,7 @@
 }
 
 /* 1c. КОНТЕНТ ОКНА */
-.app.window-app.blue-man-ai-window .window-content {
+.application.blue-man-ai-window .window-content {
     background-color: #050505 !important;
     background-image:
         linear-gradient(rgba(255, 0, 60, 0.03) 1px, transparent 1px),
@@ -174,50 +174,10 @@
    3. ПОРТРЕТЫ (БОЛЬШИЕ, КАК В THM)
    ========================================== */
 
-.blue-man-ai-window .side-portrait {
-    width: calc(100% + 40px) !important;
-    /* Растягиваем на всю ширину колонки (с учетом padding 20px) */
-    margin-left: -20px !important;
-    margin-right: -20px !important;
-    height: 250px !important;
-    /* Подожали рамку на 20% (по 10% сверху и снизу) */
-    border: none !important;
-    border-bottom: 2px solid #ff003c !important;
-    /* Только нижняя граница */
-    border-top: 2px solid #ff003c !important;
-    /* И верхняя */
-    border-radius: 0 !important;
-    background: #000 !important;
-    box-shadow: 0 0 15px rgba(255, 0, 60, 0.2);
-    position: relative;
-    overflow: hidden;
-    margin-bottom: 15px;
-    flex-shrink: 0;
-}
-
-/* Сканер биометрии поверх портрета (как в THM thm-portrait-frame) */
-.blue-man-ai-window .side-portrait::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(rgba(255, 0, 60, 0.15) 1px, transparent 1px);
-    background-size: 100% 4px;
-    pointer-events: none;
-    z-index: 2;
-}
-
-.blue-man-ai-window .side-portrait img {
-    width: calc(100% - 3px) !important;
-    /* Ужи на 3 пикселя */
-    height: 100% !important;
-    object-fit: cover !important; /* Меняем на cover для единообразия и лучшего заполнения новой крупной рамки */
-    object-position: center 1% !important;
-    position: absolute;
-    top: 0;
-    left: 1.5px !important;
-    /* Центрируем */
-    filter: contrast(1.2) grayscale(0.5) !important;
-    z-index: 1;
+.blue-man-ai-window .blue-man-main-layout {
+    --blue-man-portrait-edge: #8d2940;
+    --blue-man-portrait-glow: #30121d;
+    --blue-man-portrait-focus: #ff8299;
 }
 
 /* ==========================================
@@ -365,7 +325,7 @@
     height: 2px;
     background: #ff003c;
     box-shadow: 0 0 10px #ff003c;
-    animation: cyb-scanline 3s linear infinite;
+    animation: blue-man-ai-cyb-scanline 3s linear infinite;
     pointer-events: none;
     z-index: 100;
 }
@@ -379,7 +339,7 @@
 }
 
 /* Сообщения */
-.blue-man-ai-window .chat-message {
+.blue-man-ai-window .blue-man-message {
     background: rgba(10, 10, 12, 0.95) !important;
     border: 1px solid #5a0015 !important;
     color: #00ff41 !important;
@@ -392,14 +352,14 @@
     position: relative;
 }
 
-.blue-man-ai-window .chat-message div,
-.blue-man-ai-window .chat-message span,
-.blue-man-ai-window .chat-message p {
+.blue-man-ai-window .blue-man-message div,
+.blue-man-ai-window .blue-man-message span,
+.blue-man-ai-window .blue-man-message p {
     color: #00ff41 !important;
 }
 
 /* Имя отправителя */
-.blue-man-ai-window .chat-message small {
+.blue-man-ai-window .blue-man-message small {
     color: #ff003c !important;
     font-weight: bold;
     letter-spacing: 1px;
@@ -474,48 +434,12 @@
     box-shadow: 0 0 10px rgba(255, 0, 60, 0.4), inset 0 0 5px rgba(255, 0, 60, 0.2) !important;
 }
 
-/* Кнопка EXEC_ — МАКСИМАЛЬНОЕ ПЕРЕКРЫТИЕ */
-.app.window-app.blue-man-ai-window .blue-man-input-bar div#dm-send.bmai-exec-btn,
-.blue-man-ai-window #dm-send,
-#dm-send.bmai-exec-btn {
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    width: 100px !important;
-    height: 42px !important;
-    background-color: #050505 !important;
-    background: #050505 !important;
-    background-image: none !important;
-    border: 1px solid #ff003c !important;
-    color: #ffffff !important;
-    font-family: "VT323", "Courier New", monospace !important;
-    font-size: 20px !important;
-    letter-spacing: 2px !important;
-    cursor: pointer !important;
-    box-sizing: border-box !important;
-    flex-shrink: 0 !important;
-    transition: all 0.2s ease !important;
-    box-shadow: inset 0 0 15px rgba(255, 0, 60, 0.2) !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    user-select: none !important;
-    opacity: 1 !important;
-    visibility: visible !important;
-}
-
-.app.window-app.blue-man-ai-window .blue-man-input-bar div#dm-send.bmai-exec-btn:hover {
-    background-color: #ff003c !important;
-    background: #ff003c !important;
-    color: #000 !important;
-    border-color: #ff003c !important;
-    box-shadow: 0 0 20px rgba(255, 0, 60, 0.6) !important;
-}
-
+/* Отправка реплики */
 /* ==========================================
    9. ВСЕ КНОПКИ (КАК В THM .thm-btn и .sheet-footer button)
    ========================================== */
 
-.blue-man-ai-window button {
+.blue-man-ai-window button:not(.side-portrait) {
     background: transparent !important;
     background-image: none !important;
     border: 1px solid #ff003c !important;
@@ -535,7 +459,7 @@
     color: #ff003c !important;
 }
 
-.blue-man-ai-window button:hover {
+.blue-man-ai-window button:not(.side-portrait):hover {
     background: #ff003c !important;
     color: #000 !important;
     box-shadow: 0 0 15px rgba(255, 0, 60, 0.5) !important;
@@ -562,10 +486,7 @@
     flex-shrink: 0;
 }
 
-.blue-man-ai-window .social-grid button {
-    padding: 10px 5px !important;
-    font-size: 18px !important;
-}
+
 
 /* Контейнер действий ГМ */
 .blue-man-ai-window .gm-actions-container {
@@ -626,12 +547,12 @@
     border-radius: 0 !important;
 }
 
-#dm-settings {
+.blue-man-ai-window #dm-settings {
     margin-right: 5px !important;
     color: #e67e22 !important;
 }
 
-#dm-toggle-name {
+.blue-man-ai-window #dm-toggle-name {
     margin-left: 5px !important;
 }
 
@@ -645,7 +566,7 @@
     flex: 1 !important;
 }
 
-#dm-toggle-merchant.is-merchant {
+.blue-man-ai-window #dm-toggle-merchant.is-merchant {
     background-color: #7f8c8d !important;
     border-color: #bdc3c7 !important;
 }

@@ -1,8 +1,10 @@
+import { registerCredentials } from './credentials.js';
 import { BlueManAISettings } from './ai-settings.js';
 
 export const MOD_ID = 'blue-man-ai';
 
 export function registerSettings() {
+    registerCredentials();
     // --- 1. ВНУТРЕННИЕ НАСТРОЙКИ (не видны в UI) ---
     game.settings.register(MOD_ID, "aiProvider", {
         name: "AI Provider (Internal)",
@@ -13,50 +15,6 @@ export function registerSettings() {
     });
 
     // API ключи (скрыты из UI, хранятся в отдельном меню AI)
-    game.settings.register(MOD_ID, "apiKey", {
-        name: "Gemini API Key",
-        scope: "world",
-        config: false,
-        type: String,
-        default: ""
-    });
-
-    game.settings.register(MOD_ID, "geminiAmbientKey", {
-        name: "Gemini Ambient API Key",
-        scope: "world",
-        config: false,
-        type: String,
-        default: ""
-    });
-
-    game.settings.register(MOD_ID, "deepseekApiKey", {
-        name: "DeepSeek API Key",
-        scope: "world",
-        config: false,
-        type: String,
-        default: ""
-    });
-
-
-    game.settings.register(MOD_ID, "gptApiKey", {
-        name: " OpenAI GPT API Key",
-        hint: "Ключ для доступа к OpenAI GPT API",
-        scope: "world",
-        config: false,
-        type: String,
-        default: ""
-    });
-
-
-    game.settings.register(MOD_ID, "yandexIamToken", {
-        name: " Yandex IAM Token",
-        hint: "Токен для доступа к Yandex GPT API",
-        scope: "world",
-        config: false,
-        type: String,
-        default: ""
-    });
-
     game.settings.register(MOD_ID, "yandexFolderId", {
         name: " Yandex Folder ID",
         hint: "ID папки Yandex Cloud",
@@ -135,14 +93,6 @@ export function registerSettings() {
         default: ""
     });
 
-    game.settings.register(MOD_ID, "customApiKey", {
-        name: "API ключ Custom провайдера",
-        scope: "world",
-        config: false,
-        type: String,
-        default: ""
-    });
-
     game.settings.register(MOD_ID, "customModels", {
         name: "Модели Custom провайдера",
         scope: "world",
@@ -208,7 +158,7 @@ export function registerSettings() {
             "none": "Отключено"
         },
         default: "all",
-        onChange: () => { canvas.tokens.placeables.forEach(t => t.draw()); }
+        onChange: () => { canvas.tokens?.placeables?.forEach(t => t.draw()); }
     });
 
     game.settings.register(MOD_ID, "theme", {
@@ -237,7 +187,7 @@ export function registerSettings() {
 
     game.settings.register(MOD_ID, "enableAmbientEmulation", {
         name: "Включить оживление Имитация",
-        hint: "Если включено, НПС будут использовать только заготовленные фразы (по тегам в биографии), без генерации ИИ.",
+        hint: "Приоритет над оживлением через ИИ. NPC используют заготовленные фразы, даже если генерация выключена.",
         scope: "world",
         config: true,
         type: Boolean,
@@ -255,23 +205,41 @@ export function registerSettings() {
     // --- 4. ГЛОБАЛЬНЫЙ ХАРАКТЕР ---
     game.settings.register(MOD_ID, "tone", {
         name: "Тон (Глобальный)",
+        hint: "0 = предельно грубый и язвительный, 50 = нейтральный/сдержанный, 100 = подчеркнуто вежливый и сладкоголосый",
         scope: "world",
         config: true,
         type: Number,
+        range: {
+            min: 0,
+            max: 100,
+            step: 5
+        },
         default: 50
     });
     game.settings.register(MOD_ID, "intelligence", {
         name: "Интеллект (Глобальный)",
+        hint: "0 = примитивный/наивный, 50 = обычный здравый смысл, 100 = гениальный/академический ум",
         scope: "world",
         config: true,
         type: Number,
+        range: {
+            min: 0,
+            max: 100,
+            step: 5
+        },
         default: 50
     });
     game.settings.register(MOD_ID, "eloquence", {
         name: "Красноречие (Глобальное)",
+        hint: "0 = косноязычный/рубленый, 50 = разговорный, 100 = изысканный/поэтичный слог",
         scope: "world",
         config: true,
         type: Number,
+        range: {
+            min: 0,
+            max: 100,
+            step: 5
+        },
         default: 50
     });
 
@@ -283,6 +251,15 @@ export function registerSettings() {
         config: true,
         type: Boolean,
         default: false
+    });
+
+    game.settings.register(MOD_ID, "enablePolyglotIntegration", {
+        name: "Интеграция с Polyglot",
+        hint: "Показывать руны для незнакомых языков, если Polyglot включён в мире. При отключении AI использует звуки и жесты.",
+        scope: "world",
+        config: true,
+        type: Boolean,
+        default: true
     });
 
     // --- 6. ИНТЕГРАЦИЯ МАГАЗИНОВ ---
@@ -302,12 +279,18 @@ export function registerSettings() {
     });
 
     // --- 5. КНОПКА НАСТРОЕК AI ---
+    // Foundry v12 settings menus require a V1 launcher. The actual editor remains V2.
+    const settingsMenu = game.release?.generation === 12 && globalThis.FormApplication
+        ? class BlueManSettingsLauncher extends globalThis.FormApplication {
+            render() { return new BlueManAISettings().render({ force: true }); }
+        }
+        : BlueManAISettings;
     game.settings.registerMenu(MOD_ID, "aiSettings", {
         name: " Настройки Blue Man AI",
         label: "Открыть настройки AI",
         hint: "Открывает отдельное окно для настройки всех AI провайдеров",
         icon: "fas fa-robot",
-        type: BlueManAISettings,
+        type: settingsMenu,
         restricted: true
     });
 }

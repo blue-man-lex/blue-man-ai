@@ -1,5 +1,5 @@
 /* --- ГЛОБАЛЬНЫЕ НАСТРОЙКИ ОКНА (СТИЛЬ РУКОПИСИ) --- */
-.blue-man-ai-window.window-app {
+.blue-man-ai-window.application {
     background: #0f0a06 !important;
     border: 1px solid #5c4b37 !important;
     box-shadow: 0 0 20px rgba(0, 0, 0, 0.9) !important;
@@ -59,7 +59,7 @@
     font-family: "Signika", sans-serif;
 }
 
-.blue-man-ai-window.dialog .dialog-buttons button {
+.blue-man-ai-window.dialog .form-footer button {
     background: linear-gradient(180deg, rgba(60, 50, 40, 0.8) 0%, rgba(30, 25, 20, 0.9) 100%) !important;
     border: 1px solid #5c4b37 !important;
     color: #cbb497 !important;
@@ -67,7 +67,7 @@
     font-size: 1.1em;
 }
 
-.blue-man-ai-window.dialog .dialog-buttons button:hover {
+.blue-man-ai-window.dialog .form-footer button:hover {
     border-color: #c5a059 !important;
     color: #fff !important;
     box-shadow: 0 0 8px rgba(197, 160, 89, 0.3) !important;
@@ -139,41 +139,42 @@
     border-left: 1px solid #4a3b2a;
 }
 
-/* --- ПОРТРЕТЫ --- */
-.blue-man-ai-window .side-portrait {
-    width: calc(100% + 20px);
-    /* Растягиваем на всю ширину колонки (учитывая padding 10px) */
-    margin-left: -10px;
-    margin-right: -10px;
-    height: 220px;
-    /* Увеличили высоту (было 160px) */
-    border: none;
-    border-top: 2px solid #7e6345;
-    border-bottom: 2px solid #7e6345;
-    box-shadow: 0 0 15px rgba(0, 0, 0, 0.7);
-    border-radius: 0;
-    /* Прямые углы для полноширинного стиля */
-    overflow: hidden;
-    background: #000;
-    flex-shrink: 0;
-    margin-bottom: 15px;
-    transition: all 0.3s;
+/* Арт вписывается целиком. Внутренний отступ оставляет углы рамки за пределами изображения. */
+.blue-man-ai-window .blue-man-main-layout button.side-portrait {
+    display: grid;
+    place-items: center;
+    width: min(100%, 208px);
+    height: clamp(148px, 30vh, 256px);
+    flex: 0 0 auto;
+    margin: 4px 0 12px;
+    padding: 18px 12px;
+    border: 1px solid var(--blue-man-portrait-edge, #73583c);
+    border-radius: 30px 30px 14px 14px;
+    background: radial-gradient(ellipse at 50% 68%, var(--blue-man-portrait-glow, #292016), #0c0a08 76%);
+    box-shadow: inset 0 0 0 3px #100d0b;
     cursor: pointer;
 }
 
-.blue-man-ai-window .side-portrait:hover {
-    border-color: #c5a059;
-    box-shadow: 0 0 20px rgba(197, 160, 89, 0.2);
+.blue-man-ai-window .blue-man-main-layout button.side-portrait:hover,
+.blue-man-ai-window .blue-man-main-layout button.side-portrait:focus-visible {
+    border-color: var(--blue-man-portrait-focus, #d5ad76);
 }
 
-.blue-man-ai-window .side-portrait img {
+.blue-man-ai-window .blue-man-main-layout .side-portrait img {
+    display: block;
     width: 100%;
     height: 100%;
-    object-fit: cover;
-    object-position: center 10%;
-    /* Смещаем центр на верхнюю часть, чтобы не резать головы */
-    border: none;
+    min-height: 0;
+    object-fit: contain;
+    object-position: center;
+    border: 0;
 }
+
+.blue-man-ai-window .blue-man-main-layout button:focus-visible {
+    outline: 2px solid var(--blue-man-portrait-focus, #d5ad76);
+    outline-offset: 2px;
+}
+
 
 /* Имя и иконки */
 .blue-man-ai-window .side-name {
@@ -214,7 +215,7 @@
 .blue-man-ai-window .action-icon.whisper-active {
     color: #9b59b6;
     text-shadow: 0 0 8px #8e44ad;
-    animation: pulse-purple 2s infinite;
+    animation: blue-man-ai-pulse-purple 2s infinite;
 }
 
 .blue-man-ai-window .action-icon.magic-btn:hover {
@@ -222,7 +223,7 @@
     text-shadow: 0 0 8px #2980b9;
 }
 
-@keyframes pulse-purple {
+@keyframes blue-man-ai-pulse-purple {
     0% {
         opacity: 1;
     }
@@ -280,7 +281,7 @@
 }
 
 /* --- КНОПКИ В ПАНЕЛЯХ --- */
-.blue-man-ai-window .blue-man-side-column button {
+.blue-man-ai-window .blue-man-side-column button:not(.side-portrait) {
     background: linear-gradient(180deg, rgba(60, 50, 40, 0.8) 0%, rgba(30, 25, 20, 0.9) 100%);
     border: 1px solid #5c4b37;
     color: #cbb497;
@@ -300,7 +301,7 @@
     gap: 5px;
 }
 
-.blue-man-ai-window .blue-man-side-column button:hover {
+.blue-man-ai-window .blue-man-side-column button:not(.side-portrait):hover {
     background: linear-gradient(180deg, rgba(80, 70, 60, 0.9) 0%, rgba(50, 40, 30, 1) 100%);
     border-color: #c5a059;
     color: #fff;
@@ -310,17 +311,29 @@
 /* --- СОЦИАЛЬНЫЙ КУБИК (GRID 2x2) --- */
 .blue-man-ai-window .social-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
     grid-template-rows: 1fr 1fr;
     gap: 5px;
     width: 100%;
     margin-top: 5px;
 }
 
-.blue-man-ai-window .social-grid button {
-    height: 50px !important;
-    font-size: 1.6em !important;
-    padding: 0 !important;
+.blue-man-ai-window .blue-man-main-layout .social-grid button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 0;
+    min-height: 48px;
+    height: auto;
+    padding: 6px 3px;
+    font: 600 11px/1.2 "Signika", sans-serif;
+    overflow-wrap: anywhere;
+}
+
+.blue-man-ai-window .blue-man-main-layout .social-grid button i {
+    font-size: 15px;
 }
 
 /* КНОПКА АТАКИ */
@@ -329,10 +342,10 @@
     border-color: #ff0000 !important;
     color: #fff !important;
     box-shadow: 0 0 15px rgba(231, 76, 60, 0.6) !important;
-    animation: shake 0.5s;
+    animation: blue-man-ai-shake 0.5s;
 }
 
-@keyframes shake {
+@keyframes blue-man-ai-shake {
     0% {
         transform: translate(1px, 1px) rotate(0deg);
     }
@@ -444,7 +457,7 @@
 }
 
 /* [FIX] Обертка сообщения */
-.blue-man-chat-container .chat-message {
+.blue-man-chat-container .blue-man-message {
     padding: 14px 18px;
     border-radius: 4px;
     max-width: 85%;
@@ -465,7 +478,7 @@
 }
 
 /* Игрок */
-.blue-man-chat-container .chat-message.player-msg {
+.blue-man-chat-container .blue-man-message.player-msg {
     align-self: flex-start;
     background: linear-gradient(90deg, #1e2530 0%, #151a21 100%);
     border-left: 4px solid;
@@ -473,7 +486,7 @@
 }
 
 /* НПС */
-.blue-man-chat-container .chat-message.npc-msg {
+.blue-man-chat-container .blue-man-message.npc-msg {
     align-self: flex-end;
     background: linear-gradient(90deg, #261f18 0%, #1f1912 100%);
     border: 1px solid #4a3b2a;
@@ -481,14 +494,14 @@
     color: #cbb497 !important;
 }
 
-.blue-man-chat-container .chat-message.whisper {
+.blue-man-chat-container .blue-man-message.whisper {
     font-style: italic;
     background: #0f1214 !important;
     border: 1px dashed #546e7a !important;
 }
 
 /* Имя отправителя */
-.blue-man-chat-container .chat-message small {
+.blue-man-chat-container .blue-man-message small {
     font-family: "Signika", sans-serif;
     font-weight: bold;
     font-size: 0.9em;
@@ -526,19 +539,6 @@
     border-color: #c5a059;
     outline: none;
     box-shadow: 0 0 5px rgba(197, 160, 89, 0.3);
-}
-
-.blue-man-ai-window #dm-send {
-    width: 38px;
-    height: 38px;
-    border-radius: 2px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid #5c4b37 !important;
-    background: linear-gradient(180deg, rgba(60, 50, 40, 0.8) 0%, rgba(30, 25, 20, 0.9) 100%) !important;
-    color: #cbb497 !important;
-    padding: 0;
 }
 
 /* --- ГМ ИНСТРУМЕНТЫ И СЕКРЕТЫ --- */
@@ -593,13 +593,13 @@
 }
 
 .blue-man-ai-window .secret-pulse {
-    animation: pulse-red 2s infinite;
+    animation: blue-man-ai-pulse-red 2s infinite;
     background: #641e16 !important;
     border-color: #c0392b !important;
     color: white !important;
 }
 
-@keyframes pulse-red {
+@keyframes blue-man-ai-pulse-red {
     0% {
         box-shadow: 0 0 0 0 rgba(192, 57, 43, 0.4);
     }
@@ -672,7 +672,7 @@
     color: #e0d0b8;
 }
 
-.quest-entry {
+.blue-man-quest-log-container .quest-entry {
     background: rgba(0, 0, 0, 0.4);
     border: 1px solid #4a3b2a;
     border-radius: 3px;
@@ -680,7 +680,7 @@
     overflow: hidden;
 }
 
-.quest-header {
+.blue-man-quest-log-container .quest-header {
     display: flex;
     align-items: center;
     padding: 10px;
@@ -689,63 +689,63 @@
     transition: background 0.2s;
 }
 
-.quest-header:hover {
+.blue-man-quest-log-container .quest-header:hover {
     background: rgba(255, 255, 255, 0.1);
 }
 
-.quest-status-icon {
+.blue-man-quest-log-container .quest-status-icon {
     width: 32px;
     text-align: center;
     font-size: 1.2em;
     flex-shrink: 0;
 }
 
-.quest-title-block {
+.blue-man-quest-log-container .quest-title-block {
     flex: 1;
     margin-left: 10px;
 }
 
-.quest-title {
+.blue-man-quest-log-container .quest-title {
     font-weight: bold;
     font-size: 1.1em;
     color: #f1c40f;
 }
 
-.quest-entry.completed .quest-title {
+.blue-man-quest-log-container .quest-entry.completed .quest-title {
     text-decoration: line-through;
     color: #7f8c8d;
 }
 
-.quest-entry.failed .quest-title {
+.blue-man-quest-log-container .quest-entry.failed .quest-title {
     color: #c0392b;
 }
 
-.quest-source {
+.blue-man-quest-log-container .quest-source {
     font-size: 0.8em;
     color: #888;
 }
 
-.quest-controls {
+.blue-man-quest-log-container .quest-controls {
     display: flex;
     gap: 10px;
     align-items: center;
 }
 
-.quest-controls i {
+.blue-man-quest-log-container .quest-controls i {
     color: #777;
     transition: color 0.2s;
 }
 
-.quest-controls i:hover {
+.blue-man-quest-log-container .quest-controls i:hover {
     color: #fff;
 }
 
-.quest-controls .delete-quest-btn:hover {
+.blue-man-quest-log-container .quest-controls .delete-quest-btn:hover {
     color: #e74c3c !important;
     transform: scale(1.1);
 }
 
-.quest-body {
+.blue-man-quest-log-container .quest-body {
     padding: 15px;
     border-top: 1px dashed #4a3b2a;
     font-size: 0.95em;
@@ -755,12 +755,12 @@
     background: rgba(0, 0, 0, 0.2);
 }
 
-.quest-footer {
+.blue-man-quest-log-container .quest-footer {
     margin-top: 10px;
     text-align: right;
 }
 
-.status-badge {
+.blue-man-quest-log-container .status-badge {
     padding: 2px 8px;
     border-radius: 4px;
     font-size: 0.8em;
@@ -768,28 +768,28 @@
     text-transform: uppercase;
 }
 
-.status-active {
+.blue-man-quest-log-container .status-active {
     background: #d35400;
     color: #fff;
 }
 
-.status-completed {
+.blue-man-quest-log-container .status-completed {
     background: #27ae60;
     color: #fff;
 }
 
-.status-failed {
+.blue-man-quest-log-container .status-failed {
     background: #c0392b;
     color: #fff;
 }
 
 /* --- AI SETTINGS WINDOW (FIXED LAYOUT) --- */
-.window-app.blue-man-ai-settings {
+.application.blue-man-ai-settings {
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
 }
 
 /* Фикс основного контейнера окна: белый фон, отсутствие отступов */
-.window-app.blue-man-ai-settings .window-content {
+.application.blue-man-ai-settings .window-content {
     background: #ffffff !important;
     padding: 0 !important;
     overflow: hidden !important;
@@ -797,7 +797,7 @@
 }
 
 /* Форма растягивается на всю высоту */
-.window-app.blue-man-ai-settings form {
+.application.blue-man-ai-settings form {
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -805,7 +805,7 @@
     overflow: hidden;
 }
 
-.window-app.blue-man-ai-settings .tabs-nav {
+.application.blue-man-ai-settings .tabs-nav {
     display: flex;
     border-bottom: 2px solid #2196F3;
     background: #f8f9fa;
@@ -815,7 +815,7 @@
     margin: 0;
 }
 
-.window-app.blue-man-ai-settings .tabs-nav .item {
+.application.blue-man-ai-settings .tabs-nav .item {
     padding: 8px 16px;
     background: transparent;
     border: none;
@@ -830,12 +830,12 @@
     text-align: center;
 }
 
-.window-app.blue-man-ai-settings .tabs-nav .item:hover {
+.application.blue-man-ai-settings .tabs-nav .item:hover {
     background: #e3f2fd;
     color: #2196F3;
 }
 
-.window-app.blue-man-ai-settings .tabs-nav .item.active {
+.application.blue-man-ai-settings .tabs-nav .item.active {
     background: transparent;
     color: #2196F3;
     border-bottom-color: #2196F3;
@@ -843,7 +843,7 @@
 }
 
 /* Область контента: занимает всё место и скроллится */
-.window-app.blue-man-ai-settings .content {
+.application.blue-man-ai-settings .content {
     flex: 1;
     overflow-y: auto;
     padding: 0;
@@ -851,23 +851,23 @@
     background: #fff;
 }
 
-.window-app.blue-man-ai-settings .content .tab {
+.application.blue-man-ai-settings .content .tab {
     display: none;
     padding: 20px;
 }
 
-.window-app.blue-man-ai-settings .content .tab.active {
+.application.blue-man-ai-settings .content .tab.active {
     display: block;
 }
 
-.window-app.blue-man-ai-settings .provider-header h2 {
+.application.blue-man-ai-settings .provider-header h2 {
     color: #2196F3;
     margin-bottom: 15px;
     font-size: 24px;
     border-bottom: none;
 }
 
-.window-app.blue-man-ai-settings .active-indicator {
+.application.blue-man-ai-settings .active-indicator {
     color: #28a745;
     font-size: 14px;
     font-weight: 600;
@@ -878,7 +878,7 @@
     border: 1px solid #c3e6cb;
 }
 
-.window-app.blue-man-ai-settings .instruction-box {
+.application.blue-man-ai-settings .instruction-box {
     background: #f8f9fa;
     border: 1px solid #dee2e6;
     border-radius: 8px;
@@ -886,33 +886,33 @@
     margin-bottom: 20px;
 }
 
-.window-app.blue-man-ai-settings .instruction-box h3 {
+.application.blue-man-ai-settings .instruction-box h3 {
     color: #495057;
     margin-bottom: 10px;
     border-bottom: none;
 }
 
-.window-app.blue-man-ai-settings .instruction-text {
+.application.blue-man-ai-settings .instruction-text {
     line-height: 1.6;
 }
 
-.window-app.blue-man-ai-settings .instruction-text a {
+.application.blue-man-ai-settings .instruction-text a {
     color: #2196F3;
     text-decoration: none;
 }
 
-.window-app.blue-man-ai-settings .instruction-text a:hover {
+.application.blue-man-ai-settings .instruction-text a:hover {
     text-decoration: underline;
 }
 
-.window-app.blue-man-ai-settings .instruction-text code {
+.application.blue-man-ai-settings .instruction-text code {
     background: #e9ecef;
     padding: 2px 4px;
     border-radius: 3px;
     font-family: 'Courier New', monospace;
 }
 
-.window-app.blue-man-ai-settings .settings-box {
+.application.blue-man-ai-settings .settings-box {
     background: white;
     border: 1px solid #dee2e6;
     border-radius: 8px;
@@ -920,25 +920,25 @@
     margin-bottom: 20px;
 }
 
-.window-app.blue-man-ai-settings .settings-box h3 {
+.application.blue-man-ai-settings .settings-box h3 {
     color: #495057;
     margin-bottom: 15px;
     border-bottom: none;
 }
 
-.window-app.blue-man-ai-settings .form-group {
+.application.blue-man-ai-settings .form-group {
     margin-bottom: 15px;
 }
 
-.window-app.blue-man-ai-settings .form-group label {
+.application.blue-man-ai-settings .form-group label {
     display: block;
     margin-bottom: 5px;
     font-weight: 600;
     color: #495057;
 }
 
-.window-app.blue-man-ai-settings .form-group input,
-.window-app.blue-man-ai-settings .form-group select {
+.application.blue-man-ai-settings .form-group input,
+.application.blue-man-ai-settings .form-group select {
     width: 100%;
     padding: 8px 12px;
     border: 1px solid #ced4da;
@@ -949,14 +949,14 @@
     color: #333;
 }
 
-.window-app.blue-man-ai-settings .form-group input:focus,
-.window-app.blue-man-ai-settings .form-group select:focus {
+.application.blue-man-ai-settings .form-group input:focus,
+.application.blue-man-ai-settings .form-group select:focus {
     border-color: #2196F3;
     outline: none;
     box-shadow: 0 0 0 2px rgba(33, 150, 243, 0.2);
 }
 
-.window-app.blue-man-ai-settings .actions {
+.application.blue-man-ai-settings .actions {
     text-align: center;
     margin-top: 20px;
     display: flex;
@@ -964,7 +964,7 @@
     justify-content: center;
 }
 
-.window-app.blue-man-ai-settings .set-provider {
+.application.blue-man-ai-settings .set-provider {
     background: #FF9800;
     color: white;
     border: none;
@@ -974,11 +974,11 @@
     transition: background 0.3s ease;
 }
 
-.window-app.blue-man-ai-settings .set-provider:hover {
+.application.blue-man-ai-settings .set-provider:hover {
     background: #F57C00;
 }
 
-.window-app.blue-man-ai-settings .test-connection {
+.application.blue-man-ai-settings .test-connection {
     background: #28a745;
     color: white;
     border: none;
@@ -988,12 +988,12 @@
     transition: background 0.3s ease;
 }
 
-.window-app.blue-man-ai-settings .test-connection:hover {
+.application.blue-man-ai-settings .test-connection:hover {
     background: #218838;
 }
 
 /* Подвал прижат к низу и не сжимается */
-.window-app.blue-man-ai-settings .sheet-footer {
+.application.blue-man-ai-settings .sheet-footer {
     text-align: center;
     padding: 15px;
     border-top: 1px solid #dee2e6;
@@ -1001,23 +1001,23 @@
     flex-shrink: 0;
 }
 
-.window-app.blue-man-ai-settings .sheet-footer button {
+.application.blue-man-ai-settings .sheet-footer button {
     background: #2196F3;
     color: white;
     border: none;
     padding: 10px 20px;
 }
 
-.window-app.blue-man-ai-settings .sheet-footer button:hover {
+.application.blue-man-ai-settings .sheet-footer button:hover {
     background: #1976D2;
 }
 
 /* --- QUEST LOG STYLES (вынесены из HBS) --- */
-.quest-category-block {
+.blue-man-quest-log-container .quest-category-block {
     margin-bottom: 15px;
 }
 
-.category-header {
+.blue-man-quest-log-container .category-header {
     background: linear-gradient(90deg, rgba(30, 30, 30, 0.8) 0%, rgba(0, 0, 0, 0) 100%);
     padding: 6px 12px;
     border-left: 4px solid #7e6345;
@@ -1032,24 +1032,24 @@
     text-shadow: 1px 1px 2px #000;
 }
 
-.category-header .cat-chevron {
+.blue-man-quest-log-container .category-header .cat-chevron {
     font-size: 0.7em;
     opacity: 0.8;
 }
 
-.category-header span {
+.blue-man-quest-log-container .category-header span {
     font-size: 0.6em;
     opacity: 0.5;
     margin-left: auto;
     color: #aaa;
 }
 
-.category-quest-list {
+.blue-man-quest-log-container .category-quest-list {
     padding-left: 5px;
     padding-top: 8px;
 }
 
-.quest-entry {
+.blue-man-quest-log-container .quest-entry {
     margin-bottom: 8px;
     border: 1px solid #4a3b2a;
     background: rgba(0, 0, 0, 0.3);
@@ -1058,19 +1058,19 @@
     border-left: 3px solid #cbb497;
 }
 
-.quest-entry.global {
+.blue-man-quest-log-container .quest-entry.global {
     border-left-color: #d35400;
 }
 
-.quest-entry.local {
+.blue-man-quest-log-container .quest-entry.local {
     border-left-color: #f1c40f;
 }
 
-.quest-entry.board {
+.blue-man-quest-log-container .quest-entry.board {
     border-left-color: #3498db;
 }
 
-.quest-header {
+.blue-man-quest-log-container .quest-header {
     padding: 10px;
     background: rgba(255, 255, 255, 0.03);
     cursor: pointer;
@@ -1080,44 +1080,44 @@
     gap: 10px;
 }
 
-.quest-header>div:first-child {
+.blue-man-quest-log-container .quest-header>div:first-child {
     padding-top: 2px;
 }
 
-.quest-header>div:nth-child(2) {
+.blue-man-quest-log-container .quest-header>div:nth-child(2) {
     flex: 1;
     min-width: 0;
 }
 
-.quest-title {
+.blue-man-quest-log-container .quest-title {
     font-weight: bold;
     font-size: 1.15em;
     margin-bottom: 4px;
     color: #e0d0b8;
 }
 
-.quest-entry.completed .quest-title {
+.blue-man-quest-log-container .quest-entry.completed .quest-title {
     text-decoration: line-through;
     opacity: 0.7;
 }
 
-.quest-entry.failed .quest-title {
+.blue-man-quest-log-container .quest-entry.failed .quest-title {
     color: #c0392b !important;
 }
 
-.quest-entry.global .quest-title {
+.blue-man-quest-log-container .quest-entry.global .quest-title {
     color: #d35400;
 }
 
-.quest-entry.local .quest-title {
+.blue-man-quest-log-container .quest-entry.local .quest-title {
     color: #f1c40f;
 }
 
-.quest-entry.board .quest-title {
+.blue-man-quest-log-container .quest-entry.board .quest-title {
     color: #3498db;
 }
 
-.quest-preview {
+.blue-man-quest-log-container .quest-preview {
     font-size: 0.9em;
     color: #888;
     font-style: normal;
@@ -1132,7 +1132,7 @@
     box-orient: vertical;
 }
 
-.quest-controls {
+.blue-man-quest-log-container .quest-controls {
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -1140,34 +1140,34 @@
     padding-top: 2px;
 }
 
-.quest-toggle-icon {
+.blue-man-quest-log-container .quest-toggle-icon {
     color: #555;
 }
 
-.open-journal-btn {
+.blue-man-quest-log-container .open-journal-btn {
     color: #444;
     font-size: 0.9em;
     transition: color 0.2s;
     cursor: pointer;
 }
 
-.open-journal-btn:hover {
+.blue-man-quest-log-container .open-journal-btn:hover {
     color: #cbb497;
 }
 
-.delete-quest-btn {
+.blue-man-quest-log-container .delete-quest-btn {
     color: #e74c3c;
     font-size: 0.9em;
     transition: color 0.2s;
     cursor: pointer;
 }
 
-.delete-quest-btn:hover {
+.blue-man-quest-log-container .delete-quest-btn:hover {
     color: #ff6b6b;
     transform: scale(1.1);
 }
 
-.quest-body {
+.blue-man-quest-log-container .quest-body {
     display: none;
     padding: 15px;
     background: #110e0b;
@@ -1175,7 +1175,7 @@
     position: relative;
 }
 
-.quest-body>div:first-child {
+.blue-man-quest-log-container .quest-body>div:first-child {
     margin-bottom: 12px;
     font-size: 0.85em;
     color: #666;
@@ -1183,13 +1183,13 @@
     letter-spacing: 1px;
 }
 
-.quest-description-full {
+.blue-man-quest-log-container .quest-description-full {
     line-height: 1.6;
     font-size: 15px;
     color: #a68b6b;
 }
 
-.quest-rewards-bar {
+.blue-man-quest-log-container .quest-rewards-bar {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
@@ -1199,7 +1199,7 @@
     align-items: center;
 }
 
-.reward-badge.currency {
+.blue-man-quest-log-container .reward-badge.currency {
     background: rgba(255, 215, 0, 0.1);
     border: 1px solid #d4ac0d;
     border-radius: 3px;
@@ -1211,7 +1211,7 @@
     gap: 5px;
 }
 
-.reward-badge.item {
+.blue-man-quest-log-container .reward-badge.item {
     background: rgba(52, 152, 219, 0.1);
     border: 1px solid #2980b9;
     border-radius: 3px;
@@ -1224,18 +1224,18 @@
     gap: 5px;
 }
 
-.reward-badge.item:hover {
+.blue-man-quest-log-container .reward-badge.item:hover {
     background: rgba(52, 152, 219, 0.2);
     border-color: #3498db;
 }
 
-.reward-text {
+.blue-man-quest-log-container .reward-text {
     font-size: 0.9em;
     color: #aaa;
     font-style: italic;
 }
 
-.status-badge {
+.blue-man-quest-log-container .status-badge {
     margin-left: auto;
     display: inline-block;
     padding: 4px 10px;
@@ -1247,17 +1247,17 @@
     background: rgba(0, 0, 0, 0.4);
 }
 
-.quest-entry.active .status-badge {
+.blue-man-quest-log-container .quest-entry.active .status-badge {
     color: #f1c40f;
     border-color: #f1c40f;
 }
 
-.quest-entry.completed .status-badge {
+.blue-man-quest-log-container .quest-entry.completed .status-badge {
     color: #2ecc71;
     border-color: #2ecc71;
 }
 
-.quest-entry.failed .status-badge {
+.blue-man-quest-log-container .quest-entry.failed .status-badge {
     color: #e74c3c;
     border-color: #e74c3c;
 }
@@ -1268,7 +1268,7 @@
     overflow-y: auto !important;
 }
 
-.notice-board-container {
+.blue-man-quest-log-container .notice-board-container {
     width: 100%;
     min-height: 100%;
     background: linear-gradient(rgba(15, 10, 5, 0.7), rgba(5, 3, 1, 0.85)), url('../assets/backgrounds/parchment.jpg') center/cover;
@@ -1276,14 +1276,14 @@
     box-sizing: border-box;
 }
 
-.board-header {
+.notice-board-ui .board-header {
     text-align: center;
     border-bottom: 2px dashed rgba(203, 180, 151, 0.3);
     padding-bottom: 15px;
     margin-bottom: 20px;
 }
 
-.board-header h2 {
+.notice-board-ui .board-header h2 {
     color: #e0d0b8;
     font-size: 2.2em;
     margin: 0;
@@ -1291,24 +1291,24 @@
     border: none;
 }
 
-.board-header p {
+.notice-board-ui .board-header p {
     color: #a68b6b;
     margin: 5px 0 0 0;
     font-size: 1.1em;
 }
 
-.empty-board {
+.notice-board-ui .empty-board {
     text-align: center;
     color: rgba(166, 139, 107, 0.5);
     margin-top: 100px;
 }
 
-.empty-board i {
+.notice-board-ui .empty-board i {
     font-size: 4em;
     margin-bottom: 15px;
 }
 
-.contracts-grid {
+.notice-board-ui .contracts-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
     /* Расширили листы */
@@ -1316,7 +1316,7 @@
     padding: 10px;
 }
 
-.contract-paper {
+.notice-board-ui .contract-paper {
     background: url('../assets/backgrounds/parchment.jpg') center/cover;
     background-color: #e8dcc7;
     border: 1px solid #a68b6b;
@@ -1334,7 +1334,7 @@
     /* Показываем, что карточка кликабельна */
 }
 
-.contract-paper::before {
+.notice-board-ui .contract-paper::before {
     content: '';
     position: absolute;
     top: 0;
@@ -1346,22 +1346,22 @@
     z-index: 1;
 }
 
-.contract-paper:nth-child(even) {
+.notice-board-ui .contract-paper:nth-child(even) {
     transform: rotate(1.5deg);
 }
 
-.contract-paper:nth-child(3n) {
+.notice-board-ui .contract-paper:nth-child(3n) {
     transform: rotate(-1.5deg);
     filter: sepia(0.2) brightness(0.9);
 }
 
-.contract-paper:hover {
+.notice-board-ui .contract-paper:hover {
     transform: scale(1.03) rotate(0deg);
     box-shadow: 8px 10px 25px rgba(0, 0, 0, 0.9);
     z-index: 10;
 }
 
-.contract-paper .pin {
+.notice-board-ui .contract-paper .pin {
     width: 14px;
     height: 14px;
     background: radial-gradient(circle at 30% 30%, #7f8c8d, #2c3e50);
@@ -1374,7 +1374,7 @@
     z-index: 2;
 }
 
-.rank-stamp {
+.notice-board-ui .rank-stamp {
     position: absolute;
     top: 10px;
     right: -5px;
@@ -1387,37 +1387,37 @@
     transform: rotate(5deg);
 }
 
-.rank-s .rank-stamp {
+.notice-board-ui .rank-s .rank-stamp {
     background: #f39c12;
     border: 1px solid #d68910;
 }
 
 /* Золото/Лега */
-.rank-a .rank-stamp {
+.notice-board-ui .rank-a .rank-stamp {
     background: #8e44ad;
     border: 1px solid #732d91;
 }
 
 /* Фиол/Сложно */
-.rank-b .rank-stamp {
+.notice-board-ui .rank-b .rank-stamp {
     background: #2980b9;
     border: 1px solid #1f618d;
 }
 
 /* Синий/Средне */
-.rank-c .rank-stamp {
+.notice-board-ui .rank-c .rank-stamp {
     background: #27ae60;
     border: 1px solid #1e8449;
 }
 
 /* Зеленый/Легко */
-.rank-d .rank-stamp {
+.notice-board-ui .rank-d .rank-stamp {
     display: none;
 }
 
 /* Обычный - без печати */
 
-.contract-content {
+.notice-board-ui .contract-content {
     flex: 1;
     display: flex;
     flex-direction: column;
@@ -1425,7 +1425,7 @@
     position: relative;
 }
 
-.contract-title {
+.notice-board-ui .contract-title {
     font-family: 'Modesto Condensed', serif;
     font-size: 1.6em;
     font-weight: bold;
@@ -1437,7 +1437,7 @@
     line-height: 1.1;
 }
 
-.contract-image-wrapper {
+.notice-board-ui .contract-image-wrapper {
     width: 100%;
     height: 140px;
     margin-bottom: 15px;
@@ -1449,13 +1449,13 @@
     flex-shrink: 0;
 }
 
-.contract-image {
+.notice-board-ui .contract-image {
     width: 100%;
     height: 100%;
     object-fit: cover;
 }
 
-.contract-text {
+.notice-board-ui .contract-text {
     font-size: 14.5px;
     line-height: 1.5;
     color: #3e2723;
@@ -1468,25 +1468,25 @@
     box-sizing: border-box;
 }
 
-.contract-text.has-image {
+.notice-board-ui .contract-text.has-image {
     -webkit-line-clamp: 5;
     line-clamp: 5;
 }
 
-.contract-text.no-image {
+.notice-board-ui .contract-text.no-image {
     -webkit-line-clamp: 10;
     line-clamp: 10;
 }
 
 /* Если картинки нет, текст занимает всё место */
 
-.contract-footer {
+.notice-board-ui .contract-footer {
     margin-top: auto;
     z-index: 2;
     position: relative;
 }
 
-.contract-reward {
+.notice-board-ui .contract-reward {
     font-weight: bold;
     text-align: center;
     color: #c0392b;
@@ -1498,7 +1498,7 @@
     margin-bottom: 15px;
 }
 
-.accept-contract-btn {
+.notice-board-ui .accept-contract-btn {
     width: 100%;
     background: #2c3e50 !important;
     color: #ecf0f1 !important;
@@ -1511,7 +1511,7 @@
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
 }
 
-.accept-contract-btn:hover {
+.notice-board-ui .accept-contract-btn:hover {
     background: #1a252f !important;
     color: #fff !important;
     transform: translateY(-1px);
@@ -1617,7 +1617,7 @@
 }
 
 /* --- СТИЛИ ОКНА ДОСКИ ОБЪЯВЛЕНИЙ --- */
-.notice-board-ui.window-app {
+.notice-board-ui.application {
     min-height: 500px;
 }
 
@@ -1642,7 +1642,7 @@
     text-shadow: 0 0 5px #000;
 }
 
-.blue-man-ai-window.notice-board-quest-detail .dialog-buttons button {
+.blue-man-ai-window.notice-board-quest-detail .form-footer button {
     font-family: "Modesto Condensed", serif;
     font-size: 1.1em;
     font-weight: bold;
@@ -1654,28 +1654,72 @@
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
 }
 
-.blue-man-ai-window.notice-board-quest-detail .dialog-buttons button.accept {
+.blue-man-ai-window.notice-board-quest-detail .form-footer button[data-action='accept'] {
     background: #2c3e50 !important;
     border: 1px solid #1a252f !important;
     color: #ecf0f1 !important;
     text-shadow: none;
 }
 
-.blue-man-ai-window.notice-board-quest-detail .dialog-buttons button.accept:hover {
+.blue-man-ai-window.notice-board-quest-detail .form-footer button[data-action='accept']:hover {
     background: #1a252f !important;
     color: #fff !important;
     transform: translateY(-1px);
 }
 
-.blue-man-ai-window.notice-board-quest-detail .dialog-buttons button.close {
+.blue-man-ai-window.notice-board-quest-detail .form-footer button[data-action='dismiss'] {
     background: #8b6f3a !important;
     border: 1px solid #6d5629 !important;
     color: #fff !important;
     text-shadow: none;
 }
 
-.blue-man-ai-window.notice-board-quest-detail .dialog-buttons button.close:hover {
+.blue-man-ai-window.notice-board-quest-detail .form-footer button[data-action='dismiss']:hover {
     background: #6d5629 !important;
     color: #fff !important;
     transform: translateY(-1px);
+}
+.blue-man-ai-window .blue-man-steal {
+    color: #cbb497;
+    padding: 10px;
+}
+.blue-man-ai-window .blue-man-steal .blue-man-item-list {
+    max-height: 300px;
+    overflow-y: auto;
+}
+.blue-man-ai-window .blue-man-steal .blue-man-item-row {
+    align-items: center;
+    display: flex;
+    gap: 10px;
+}
+.blue-man-ai-window .blue-man-steal-item {
+    flex: 1;
+}
+.blue-man-ai-window .blue-man-steal .steal-btn {
+    width: auto;
+}
+
+    /* Ховер эффекты */
+    .blue-man-reward-window .reward-slot:hover { 
+        transform: translateY(-2px) scale(1.05);
+        z-index: 10;
+        filter: brightness(1.2);
+    }
+    
+    .blue-man-reward-window .reward-slot:active {
+        transform: translateY(0);
+        filter: brightness(1.0);
+    }
+
+    /* Кнопка внизу */
+    .blue-man-reward-window .close-btn:hover {
+        background: linear-gradient(180deg, #3d2e20 0%, #2b2218 100%) !important;
+        color: #f1c40f !important;
+        border-color: #f1c40f !important;
+        box-shadow: 0 0 10px rgba(241, 196, 15, 0.2) !important;
+    }
+
+.blue-man-ai-window .blue-man-message .blue-man-runes {
+    letter-spacing: 0.06em;
+    overflow-wrap: anywhere;
 }

@@ -1,5 +1,7 @@
+import { DialogV2 } from './applications.js';
 import { MOD_ID } from '../../core/settings.js';
-import { BlueManFlagHandler } from '../../core/flag-handler.js';
+import { BlueManFlagHandler, tokenReference } from '../../core/flag-handler.js';
+import { requestGM } from '../../core/transport.js';
 import { BlueManStealDialog } from './steal-dialog.js'; 
 import { BlueManMagicHandler } from './magic-handler.js'; 
 import { BlueManSystemManager } from '../adapters/system-manager.js';
@@ -55,33 +57,21 @@ export class BlueManButtonHandler {
 
     // --- ОГРАБЛЕНИЕ (ПРОВЕРКА ВОЗМОЖНОСТИ) ---
     static async handleSteal(dialog) {
-        const playerActor = dialog.playerToken.actor;
-        const npcActor = dialog.npcToken.actor;
-        const adapter = BlueManSystemManager.adapter;
-
-        // Используем адаптер для получения бонуса Скрытности (или его аналога)
-        const pMod = adapter.getSkillValue(playerActor, "ste"); // Скрытность
-        const rollFormula = adapter.getSkillRollFormula(pMod);
-        const roll = new Roll(rollFormula);
-        await roll.evaluate();
-
-        // Пассивная внимательность NPC через адаптер
-        const passivePerception = adapter.getPassiveSkill(npcActor, "prc");
-
-        console.log(`Blue Man AI | Steal Init Check: Mod=${pMod}, Roll=${roll.total} vs DC=${passivePerception}`);
-
-        if (roll.total >= passivePerception) {
-            new BlueManStealDialog(dialog.playerToken, dialog.npcToken).render(true);
+        const result = await requestGM('startSteal', {
+            ...tokenReference(dialog.npcToken.document), playerTokenId: dialog.playerToken?.id
+        });
+        if (!result) return;
+        if (result.success) {
+            await new BlueManStealDialog(dialog.playerToken, dialog.npcToken, result.id).render({ force: true });
         } else {
-            ui.notifications.warn(`Вас заметили при попытке приблизиться! (${roll.total} < ${passivePerception})`);
-            await BlueManFlagHandler.triggerAlarm(dialog.npcToken.document);
+            ui.notifications.warn(`Вас заметили при попытке приблизиться! (${result.roll} < ${result.dc})`);
         }
     }
 
     // --- УПРАВЛЕНИЕ КВЕСТАМИ (ГМ) ---
     static async handleOfferQuest(dialog) {
         if (!game.user.isGM) return;
-        const questUuid = dialog.npcToken.document.getFlag(MOD_ID, 'questJournalUuid');
+        const questUuid = BlueManFlagHandler.getQuestUuid(dialog.npcToken.document);
         if (!questUuid) return ui.notifications.warn("Нет привязанного квеста.");
         await BlueManFlagHandler.offerQuest(dialog.npcToken.document, questUuid);
         ui.notifications.info("Предложение квеста отправлено игрокам.");
@@ -89,7 +79,7 @@ export class BlueManButtonHandler {
 
     static async handleQuestConclusion(dialog, result) {
         if (!game.user.isGM) return;
-        const questUuid = dialog.npcToken.document.getFlag(MOD_ID, 'questJournalUuid');
+        const questUuid = BlueManFlagHandler.getQuestUuid(dialog.npcToken.document);
         if (!questUuid) return;
         await BlueManFlagHandler.questConclusion(dialog.npcToken.document, questUuid, result);
     }
@@ -105,12 +95,16 @@ export class BlueManButtonHandler {
     }
 
     // --- АНАЛИЗ (ИНТЕЛЛЕКТ/РАССЛЕДОВАНИЕ) ---
-    static async handleAnalysis(dialog) {
-        const playerActor = dialog.playerToken.actor;
+    static handleAnalysis(dialog) {
+        return requestGM('analyze', {
+            ...tokenReference(dialog.npcToken.document), playerTokenId: dialog.playerToken?.id
+        });
+    }
+
+    static async runAnalysis(npcTokenDoc, playerActor, sender) {
         const adapter = BlueManSystemManager.adapter;
         
-        await BlueManButtonHandler._addSystemLog(dialog.npcToken.document, `🔎 Анализ существа...`);
-        dialog.render(false); 
+        await BlueManButtonHandler._addSystemLog(npcTokenDoc, `🔎 Анализ существа...`);
 
         // Расследование через адаптер
         const pMod = adapter.getSkillValue(playerActor, "inv");
@@ -144,12 +138,21 @@ export class BlueManButtonHandler {
         Format: Provide a concise, narrative observation describing yourself based strictly on the allowed info above.
         `;
 
-        await BlueManFlagHandler.requestAI(dialog, triggerText, {});
+        await BlueManFlagHandler.replyToNPC(npcTokenDoc, playerActor, sender, triggerText, { recordPlayer: false });
+        return true;
     }
 
     // --- СОЦИАЛЬНЫЕ БРОСКИ И РЕПУТАЦИЯ ---
-    static async handleSocialAction(action, dialog, event) {
-        if (event) { try { event.preventDefault(); event.stopPropagation(); } catch(e) {} }
+    static async handleSocialAction(action, dialog) {
+        const result = await requestGM('social', {
+            ...tokenReference(dialog.npcToken.document), playerTokenId: dialog.playerToken?.id, action
+        });
+        if (!result) return;
+        const notify = result.success ? 'info' : 'warn';
+        ui.notifications[notify](`${result.label}: ${result.success ? 'Успех' : 'Провал'}. (${result.player} vs ${result.npc})`);
+    }
+
+    static async runSocialAction(action, dialog, sender) {
 
         const playerActor = dialog.playerToken.actor;
         const npcActor = dialog.npcToken.actor;
@@ -185,7 +188,6 @@ export class BlueManButtonHandler {
         if (!config) return null;
 
         await BlueManButtonHandler._addSystemLog(npcTokenDoc, `${config.icon} <b>Попытка:</b> ${config.label}`);
-        dialog.render(false);
 
         // 1. БРОСОК ИГРОКА через адаптер
         const pMod = adapter.getSkillValue(playerActor, config.skill);
@@ -197,7 +199,7 @@ export class BlueManButtonHandler {
         const isCritSuccess = adapter.isCritSuccess(pRoll);
         const isCritFail = adapter.isCritFail(pRoll);
 
-        if (!game.user.isGM) {
+        if (!sender.isGM) {
             await pRoll.toMessage({ 
                 flavor: `🎲 <b>${config.label}</b> (Игрок)`, 
                 speaker: ChatMessage.getSpeaker({ actor: playerActor }) 
@@ -226,7 +228,7 @@ export class BlueManButtonHandler {
         }
 
         // 4. КАРТОЧКА
-        if (!game.user.isGM) {
+        if (!sender.isGM) {
             const resultColor = isSuccess ? "#2ecc71" : "#e74c3c"; 
             const resultText = isSuccess ? "УСПЕХ" : "ПРАВАЛ";
             let repText = "";
@@ -266,7 +268,7 @@ export class BlueManButtonHandler {
                         </div>
                     </div>
                 `,
-                type: CONST.CHAT_MESSAGE_STYLES.OTHER, 
+                style: CONST.CHAT_MESSAGE_STYLES.OTHER,
                 sound: null 
             });
         }
@@ -274,91 +276,140 @@ export class BlueManButtonHandler {
         let currentStatus = npcTokenDoc.getFlag(MOD_ID, 'socialStatus') || {};
         
         if (isSuccess) {
-            ui.notifications.info(`${config.label}: Успех! (${pTotal} vs ${nTotal})`);
             currentStatus[config.flagKey] = true;
             await BlueManFlagHandler.set(npcTokenDoc, 'socialStatus', currentStatus);
-        } else {
-            ui.notifications.warn(`${config.label}: Провал. (${pTotal} vs ${nTotal})`);
         }
 
-        if (dialog.render) dialog.render(false);
-
-        if (game.user.isGM) return;
+        const result = { success: isSuccess, label: config.label, player: pTotal, npc: nTotal };
+        if (sender.isGM) return result;
 
         let promptBase = isSuccess ? config.promptSuccess : config.promptFail;
         if (repChange !== 0) {
             promptBase += ` Your opinion of the player has shifted by ${repChange} points.`;
         }
         const triggerText = `[SYSTEM EVENT]: ${promptBase} (Rolled ${pTotal} vs Opposition ${nTotal})`;
-        await BlueManFlagHandler.requestAI(dialog, triggerText, currentStatus);
+        try {
+            await BlueManFlagHandler.replyToNPC(npcTokenDoc, playerActor, sender, triggerText, {
+                recordPlayer: false, socialStatus: currentStatus
+            });
+        } catch (error) {
+            console.warn('Blue Man AI | Social roll recorded without NPC feedback', error);
+        }
+        return result;
     }
     
-    // --- ПРЕДЛОЖИТЬ ПРЕДМЕТ (С УДАЛЕНИЕМ) ---
+    // --- ПЕРЕДАТЬ ПРЕДМЕТ И ДЕНЬГИ (ИГРОК -> НПС) ---
     static async handleOfferItem(dialog) {
         const playerActor = dialog.playerToken.actor;
         const npcTokenDoc = dialog.npcToken.document;
 
-        const items = playerActor.items.filter(i => 
-            ["weapon", "equipment", "consumable", "tool", "loot", "backpack"].includes(i.type)
-        );
+        if (!playerActor) return;
 
-        if (items.length === 0) return ui.notifications.warn("Ваш инвентарь пуст.");
+        const adapter = BlueManSystemManager.adapter;
+        const currencyConfig = adapter.getCurrencyConfig(playerActor);
 
-        let content = `
-        <div style="margin-bottom: 10px; color: #cbb497;">Выберите предмет для передачи:</div>
-        <div class="blue-man-item-list" style="max-height: 250px; overflow-y: auto;">`;
+        const items = adapter.getTransferableItems(playerActor);
+
+        const hasAnyMoney = Object.values(currencyConfig).some(c => (c.max || 0) > 0);
+        if (items.length === 0 && !hasAnyMoney) {
+            return ui.notifications.warn("Ваш инвентарь и кошелек пусты.");
+        }
+
+        let content = `<div style="padding: 4px; color: #cbb497; font-family: 'Signika', sans-serif;">`;
+
+        // 1. Секция валюты
+        if (Object.keys(currencyConfig).length > 0) {
+            content += `
+            <div style="margin-bottom: 12px;">
+                <strong style="color: #f1c40f; display: flex; align-items: center; gap: 6px; margin-bottom: 6px;">
+                    <i class="fas fa-coins"></i> Передать валюту / монеты:
+                </strong>
+                <div style="display: grid; grid-template-columns: 1fr; gap: 4px;">`;
+            for (const [key, data] of Object.entries(currencyConfig)) {
+                content += `
+                <div style="display: flex; align-items: center; justify-content: space-between; background: rgba(0,0,0,0.25); padding: 4px 8px; border-radius: 4px; border: 1px solid rgba(74,59,42,0.4);">
+                    <span title="${data.label}" style="color:#e0d0b8;"><i class="${data.icon}" style="width: 20px; text-align: center; color: #e67e22;"></i> ${data.label || key.toUpperCase()}</span>
+                    <div style="display: flex; align-items: center; gap: 4px;">
+                        <input type="number" name="currency-${key}" value="0" min="0" max="${data.max}" style="width: 65px; text-align: right; background: #110e0b; color: #fff; border: 1px solid #4a3b2a; border-radius: 3px; padding: 2px 4px;">
+                        <span style="font-size: 11px; color: #888; width: 45px; text-align: right;">/${data.max}</span>
+                    </div>
+                </div>`;
+            }
+            content += `</div></div>`;
+        }
+
+        // 2. Секция предметов
+        content += `
+        <div style="margin-bottom: 6px;">
+            <strong style="color: #3498db; display: flex; align-items: center; gap: 6px; margin-bottom: 6px;">
+                <i class="fas fa-box-open"></i> Передать предмет:
+            </strong>
+        </div>
+        <div class="blue-man-item-list" style="max-height: 180px; overflow-y: auto; border: 1px solid rgba(74,59,42,0.4); border-radius: 4px; padding: 4px; background: rgba(0,0,0,0.2);">
+            <label class="blue-man-item-row" style="display:flex; align-items:center; gap:8px; margin-bottom:4px; padding:4px; border-bottom:1px solid rgba(74,59,42,0.3); cursor:pointer;">
+                <input type="radio" name="itemId" value="" checked style="margin:0;">
+                <span style="color:#888; font-style: italic;">— Без предмета (только деньги) —</span>
+            </label>`;
 
         items.forEach(i => {
-            const qty = i.system.quantity || 1;
+            const qty = i.system?.quantity || 1;
             content += `
-            <label class="blue-man-item-row" style="display:flex; align-items:center; gap:8px; margin-bottom:4px; padding:4px; border-bottom:1px solid rgba(74,59,42,0.5); cursor:pointer;">
+            <label class="blue-man-item-row" style="display:flex; align-items:center; gap:8px; margin-bottom:4px; padding:4px; border-bottom:1px solid rgba(74,59,42,0.3); cursor:pointer;">
                 <input type="radio" name="itemId" value="${i.id}" style="margin:0;">
-                <img src="${i.img}" width="32" height="32" style="border:1px solid #4a3b2a; background:#000;">
+                <img src="${i.img}" width="28" height="28" style="border:1px solid #4a3b2a; background:#000; border-radius: 2px;">
                 <span style="color:#e0d0b8; font-weight:bold;">${i.name}</span>
                 <span style="color:#888; font-size:0.9em; margin-left:auto;">x${qty}</span>
             </label>`;
         });
-        content += `</div>`;
+        content += `</div></div>`;
 
-        new Dialog({
-            title: `Передать предмет`,
-            content: content,
-            buttons: {
-                offer: {
-                    icon: '<i class="fas fa-hand-holding"></i>',
-                    label: "Отдать предмет",
-                    callback: async (html) => {
-                        const itemId = html.find('input[name="itemId"]:checked').val();
-                        if (!itemId) return;
-
-                        const item = playerActor.items.get(itemId);
-                        if (!item) return;
-
-                        const itemData = item.toObject();
-                        delete itemData._id; 
-                        itemData.system.quantity = 1; 
-
-                        if (item.system.quantity > 1) {
-                            await item.update({"system.quantity": item.system.quantity - 1});
-                        } else {
-                            await item.delete(); 
+        new DialogV2({
+            window: { title: `Передать НПС (${dialog.npcToken.name})` },
+            classes: ['blue-man-ai-window'],
+            content,
+            buttons: [{
+                action: 'offer',
+                icon: 'fas fa-hand-holding-usd',
+                label: 'Передать',
+                default: true,
+                callback: async (_event, button) => {
+                        const html = $(button.form);
+                        // Читаем валюту
+                        const transferCurrency = {};
+                        let hasCurrency = false;
+                        for (const key of Object.keys(currencyConfig)) {
+                            const val = Math.max(0, parseInt(html.find(`input[name="currency-${key}"]`).val()) || 0);
+                            const maxVal = currencyConfig[key].max || 0;
+                            const finalVal = Math.min(val, maxVal);
+                            if (finalVal > 0) {
+                                transferCurrency[key] = finalVal;
+                                hasCurrency = true;
+                            }
                         }
 
-                        await BlueManFlagHandler.transferItem(npcTokenDoc, itemData, playerActor.name);
-                    }
+                        // Читаем предмет
+                        const itemId = html.find('input[name="itemId"]:checked').val();
+                        if (!itemId && !hasCurrency) {
+                            ui.notifications.warn("Укажите сумму монет или выберите предмет для передачи.");
+                            return;
+                        }
+                        if (await BlueManFlagHandler.transferItem(npcTokenDoc, dialog.playerToken, itemId || null, transferCurrency)) {
+                            ui.notifications.info('Дар передан.');
+                            await dialog.render();
+                        }
                 }
-            },
-            default: "offer"
-        }, { classes: ["dialog", "blue-man-ai-window"] }).render(true);
+            }]
+        }).render({ force: true });
     }
 
     // --- УПРАВЛЕНИЕ ТОРГОВЛЕЙ ---
     static async handleUtilityAction(action, dialog) {
         if (action === "dm-give-item") return this.giveItemToPlayer(dialog);
         
-        const adapter = BlueManSystemManager.adapter;
-        const thmActive = !!game.THM;
-        const ipActive = !!game.modules.get("item-piles")?.active;
+        const shop = game.settings.get(MOD_ID, 'shopSystem') || 'auto';
+        const thmActive = ['auto', 'thm'].includes(shop) && Boolean(game.THM?.uiManager);
+        const ipActive = (shop === 'item-piles' || (shop === 'auto' && !thmActive))
+            && Boolean(game.modules.get('item-piles')?.active && game.itempiles?.API);
 
         if (action === "trade-open") {
             if (thmActive) {
@@ -390,7 +441,7 @@ export class BlueManButtonHandler {
             } else {
                 ui.notifications.warn("Модуль магазина не активен.");
             }
-            setTimeout(() => dialog.render(false), 500);
+            setTimeout(() => dialog.render(), 500);
         }
     }
 
@@ -400,13 +451,11 @@ export class BlueManButtonHandler {
         const player = dialog.playerToken.actor;
         const adapter = BlueManSystemManager.adapter;
         
-        const items = npc.items.filter(i => 
-            ["weapon", "equipment", "consumable", "tool", "loot", "backpack", "gear", "cyberware", "program"].includes(i.type)
-        );
+        const items = adapter.getTransferableItems(npc);
         
         const currencyConfig = adapter.getCurrencyConfig(npc);
 
-        let htmlContent = `<form style="padding: 10px;">`;
+        let htmlContent = `<div style="padding: 10px;">`;
         if (items.length > 0) {
             htmlContent += `<div style="margin-bottom: 15px; color:#cbb497;"><strong>Предметы:</strong><div class="blue-man-item-list" style="max-height: 150px; overflow-y: auto;">`;
             items.forEach(i => {
@@ -432,17 +481,19 @@ export class BlueManButtonHandler {
                 <span style="font-size: 10px; color: #888; width: 40px; text-align: right;">/${data.max}</span>
             </div>`;
         }
-        htmlContent += `</div></form>`;
+        htmlContent += `</div></div>`;
 
-        new Dialog({
-            title: `Награда от ${npc.name}`,
+        new DialogV2({
+            window: { title: `Награда от ${npc.name}` },
+            classes: ['blue-man-ai-window'],
             content: htmlContent,
-            buttons: {
-                give: {
-                    icon: '<i class="fas fa-hand-holding-usd"></i>',
-                    label: "Выдать награду",
-                    callback: async (html) => {
-                        const form = html[0].querySelector("form");
+            buttons: [{
+                action: 'give',
+                icon: 'fas fa-hand-holding-usd',
+                label: 'Выдать награду',
+                default: true,
+                callback: async (_event, button) => {
+                        const form = button.form;
                         const selectedCheckboxes = form.querySelectorAll('input[name="itemIds"]:checked');
                         const itemIds = Array.from(selectedCheckboxes).map(cb => cb.value);
                         
@@ -458,47 +509,13 @@ export class BlueManButtonHandler {
 
                         if (itemIds.length === 0 && !hasCurrency) return;
 
-                        let messageParts = [];
-
-                        if (itemIds.length > 0) {
-                            const itemsToTransfer = itemIds.map(id => npc.items.get(id)).filter(i => i);
-                            const itemsData = itemsToTransfer.map(i => i.toObject());
-                            await player.createEmbeddedDocuments("Item", itemsData);
-                            await npc.deleteEmbeddedDocuments("Item", itemIds);
-                            
-                            const names = itemsToTransfer.map(i => i.name).join(", ");
-                            messageParts.push(`Предметы: ${names}`);
-                        }
-
-                        if (hasCurrency) {
-                            const npcUpdate = adapter.updateCurrency(npc, Object.fromEntries(
-                                Object.entries(transferCurrency).map(([k, v]) => [k, -v])
-                            ));
-                            const playerUpdate = adapter.updateCurrency(player, transferCurrency);
-                            
-                            let curStr = [];
-                            for (const [key, amount] of Object.entries(transferCurrency)) {
-                                curStr.push(`${amount}${key}`);
-                            }
-                            
-                            await npc.update(npcUpdate);
-                            await player.update(playerUpdate);
-                            messageParts.push(`Деньги: ${curStr.join(", ")}`);
-                        }
-
-                        const finalMessage = `Получено: ${messageParts.join("; ")}`;
-                        ui.notifications.info(finalMessage);
-
-                        let history = dialog.npcToken.document.getFlag(MOD_ID, 'chatHistory') || [];
-                        history.push({ speaker: "Система", text: finalMessage, isSystem: true });
-                        await BlueManFlagHandler.set(dialog.npcToken.document, 'chatHistory', history);
-                        
-                        dialog.render(true);
-                    }
+                        if (await requestGM('manualReward', {
+                            ...tokenReference(dialog.npcToken.document), playerTokenId: dialog.playerToken.id,
+                            itemIds, currency: transferCurrency
+                        })) ui.notifications.info('Награда передана.');
                 }
-            },
-            default: "give"
-        }, { classes: ["dialog", "blue-man-ai-window"] }).render(true);
+            }]
+        }).render({ force: true });
     }
 
     // --- ВСПОМОГАТЕЛЬНЫЙ МЕТОД ДЛЯ ЛОГА ---

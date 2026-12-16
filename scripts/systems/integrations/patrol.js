@@ -37,7 +37,7 @@ export function initPatrolIntegration() {
 
         // --- FIX: ЗАЩИТА ОТ ИГРОКОВ ---
         // Игроки не имеют прав управлять НПС. Этот код выполняет ТОЛЬКО ГМ.
-        if (!game.user.isGM) {
+        if (game.users.activeGM?.id !== game.user.id) {
             console.log("Blue Man AI | Patrol ALERTED: Not GM, skipping");
             return;
         }
@@ -78,7 +78,7 @@ export function initPatrolIntegration() {
 
         // --- FIX: ЗАЩИТА ОТ ИГРОКОВ ---
         // Игроки не имеют прав управлять НПС. Этот код выполняет ТОЛЬКО ГМ.
-        if (!game.user.isGM) {
+        if (game.users.activeGM?.id !== game.user.id) {
             console.log("Blue Man AI | Patrol SPOTTED: Not GM, skipping");
             return;
         }

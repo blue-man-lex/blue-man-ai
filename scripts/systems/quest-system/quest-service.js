@@ -17,7 +17,7 @@ export class QuestService {
         return folderOrId;
     }
 
-    static async addQuest(journalUuid, sourceName) {
+    static async addQuest(journalUuid, sourceName, sourceRef) {
         let quests = this.getQuests();
         const doc = await fromUuid(journalUuid);
         if (!doc) return false;
@@ -140,6 +140,7 @@ export class QuestService {
             description: preview,
             fullText: safeHtml,
             source: sourceName,
+            sourceRef,
             category: category,
             type: type,
             rewards: rewards,

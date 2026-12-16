@@ -1,4 +1,15 @@
 <form class="{{cssClass}}" autocomplete="off">
+    {{#unless credentialsUnlocked}}
+    <section class="settings-box vault-panel">
+        <label>Пароль хранилища ключей (от 12 символов)
+            <input type="password" data-vault-password autocomplete="new-password" minlength="12" {{#unless vaultSupported}}disabled{{/unless}}>
+        </label>
+        <p>Пароль нужен при новом входе. После F5 хранилище открывается автоматически во вкладке ведущего, если клиент поддерживает восстановление.</p>
+        {{#unless vaultSupported}}<p>Откройте Foundry через localhost или HTTPS, чтобы разблокировать ключи.</p>{{/unless}}
+        <button type="button" data-unlock-vault {{#unless vaultSupported}}disabled{{/unless}}>Открыть хранилище</button>
+        <p data-vault-feedback role="alert"></p>
+    </section>
+    {{/unless}}
     <nav class="tabs-nav">
         <a class="item {{#if (eq currentProvider 'gemini')}}active{{/if}}" data-tab="gemini">🔮 Gemini</a>
         <a class="item {{#if (eq currentProvider 'deepseek')}}active{{/if}}" data-tab="deepseek">🐋 DeepSeek</a>
@@ -30,12 +41,12 @@
                     
                     <div class="form-group">
                         <label>🔑 API Key:</label>
-                        <input type="password" data-provider="gemini" data-key="apiKey" name="apiKey" value="{{gemini.apiKey}}" placeholder="Введите API ключ">
+                        <input type="password" data-provider="gemini" data-key="apiKey" name="apiKey" value="{{gemini.apiKey}}" placeholder="Введите API ключ" {{#unless credentialsUnlocked}}disabled{{/unless}}>
                     </div>
                     
                     <div class="form-group">
                         <label>🌍 Ambient API Key (опционально):</label>
-                        <input type="password" data-provider="gemini" data-key="geminiAmbientKey" name="geminiAmbientKey" value="{{gemini.geminiAmbientKey}}" placeholder="Если пусто, используется основной ключ">
+                        <input type="password" data-provider="gemini" data-key="geminiAmbientKey" name="geminiAmbientKey" value="{{gemini.geminiAmbientKey}}" placeholder="Если пусто, используется основной ключ" {{#unless credentialsUnlocked}}disabled{{/unless}}>
                     </div>
                     
                     <div class="form-group">
@@ -46,10 +57,10 @@
                 
                 <div class="actions">
                     <button type="button" class="set-provider" data-provider="gemini">
-                        <i class="fas fa-star"></i> Сделать активным
+                        <i class="fas fa-star"></i> Сохранить и выбрать
                     </button>
                     <button type="button" class="test-connection" data-provider="gemini">
-                        <i class="fas fa-plug"></i> Проверить соединение
+                        <i class="fas fa-plug"></i> Сохранить и проверить
                     </button>
                 </div>
             </div>
@@ -74,7 +85,7 @@
                     
                     <div class="form-group">
                         <label>🔑 API Key:</label>
-                        <input type="password" data-provider="deepseek" data-key="deepseekApiKey" name="deepseekApiKey" value="{{deepseek.apiKey}}" placeholder="Введите API ключ">
+                        <input type="password" data-provider="deepseek" data-key="deepseekApiKey" name="deepseekApiKey" value="{{deepseek.apiKey}}" placeholder="Введите API ключ" {{#unless credentialsUnlocked}}disabled{{/unless}}>
                     </div>
                     
                     <div class="form-group">
@@ -85,10 +96,10 @@
                 
                 <div class="actions">
                     <button type="button" class="set-provider" data-provider="deepseek">
-                        <i class="fas fa-star"></i> Сделать активным
+                        <i class="fas fa-star"></i> Сохранить и выбрать
                     </button>
                     <button type="button" class="test-connection" data-provider="deepseek">
-                        <i class="fas fa-plug"></i> Проверить соединение
+                        <i class="fas fa-plug"></i> Сохранить и проверить
                     </button>
                 </div>
             </div>
@@ -113,7 +124,7 @@
                     
                     <div class="form-group">
                         <label>🔑 API Key:</label>
-                        <input type="password" data-provider="gpt" data-key="gptApiKey" name="gptApiKey" value="{{gpt.apiKey}}" placeholder="Введите API ключ">
+                        <input type="password" data-provider="gpt" data-key="gptApiKey" name="gptApiKey" value="{{gpt.apiKey}}" placeholder="Введите API ключ" {{#unless credentialsUnlocked}}disabled{{/unless}}>
                     </div>
                     
                     <div class="form-group">
@@ -124,10 +135,10 @@
                 
                 <div class="actions">
                     <button type="button" class="set-provider" data-provider="gpt">
-                        <i class="fas fa-star"></i> Сделать активным
+                        <i class="fas fa-star"></i> Сохранить и выбрать
                     </button>
                     <button type="button" class="test-connection" data-provider="gpt">
-                        <i class="fas fa-plug"></i> Проверить соединение
+                        <i class="fas fa-plug"></i> Сохранить и проверить
                     </button>
                 </div>
             </div>
@@ -152,7 +163,7 @@
                     
                     <div class="form-group">
                         <label>🔑 IAM Token:</label>
-                        <input type="password" data-provider="yandex" data-key="yandexIamToken" name="yandexIamToken" value="{{yandex.iamToken}}" placeholder="Введите IAM токен">
+                        <input type="password" data-provider="yandex" data-key="yandexIamToken" name="yandexIamToken" value="{{yandex.iamToken}}" placeholder="Введите IAM токен" {{#unless credentialsUnlocked}}disabled{{/unless}}>
                     </div>
                     
                     <div class="form-group">
@@ -168,10 +179,10 @@
                 
                 <div class="actions">
                     <button type="button" class="set-provider" data-provider="yandex">
-                        <i class="fas fa-star"></i> Сделать активным
+                        <i class="fas fa-star"></i> Сохранить и выбрать
                     </button>
                     <button type="button" class="test-connection" data-provider="yandex">
-                        <i class="fas fa-plug"></i> Проверить соединение
+                        <i class="fas fa-plug"></i> Сохранить и проверить
                     </button>
                 </div>
             </div>
@@ -207,10 +218,10 @@
                 
                 <div class="actions">
                     <button type="button" class="set-provider" data-provider="ollama">
-                        <i class="fas fa-star"></i> Сделать активным
+                        <i class="fas fa-star"></i> Сохранить и выбрать
                     </button>
                     <button type="button" class="test-connection" data-provider="ollama">
-                        <i class="fas fa-plug"></i> Проверить соединение
+                        <i class="fas fa-plug"></i> Сохранить и проверить
                     </button>
                 </div>
             </div>
@@ -227,7 +238,7 @@
                         1. Укажите URL вашего API endpoint<br>
                         2. Вставьте API ключ (если требуется)<br>
                         3. Укажите модели через запятую<br>
-                        4. Выберите формат запроса (OpenAI или другой)<br>
+                        4. Используйте адрес, совместимый с OpenAI Chat Completions<br>
                         5. Настройте дополнительные параметры (опционально)
                     </div>
                 </div>
@@ -242,20 +253,12 @@
                     
                     <div class="form-group">
                         <label>🔑 API Key (опционально):</label>
-                        <input type="password" data-provider="custom" data-key="customApiKey" name="customApiKey" value="{{custom.apiKey}}" placeholder="Если не требуется, оставьте пустым">
+                        <input type="password" data-provider="custom" data-key="customApiKey" name="customApiKey" value="{{custom.apiKey}}" placeholder="Если не требуется, оставьте пустым" {{#unless credentialsUnlocked}}disabled{{/unless}}>
                     </div>
                     
                     <div class="form-group">
                         <label>🤖 Модели (через запятую):</label>
                         <input type="text" data-provider="custom" data-key="customModels" name="customModels" value="{{custom.aiModels}}" placeholder="gpt-3.5-turbo,gpt-4">
-                    </div>
-                    
-                    <div class="form-group">
-                        <label>📋 Формат запроса:</label>
-                        <select data-provider="custom" data-key="customFormat" name="customFormat">
-                            <option value="openai" {{#if (eq custom.customFormat 'openai')}}selected{{/if}}>OpenAI Compatible</option>
-                            <option value="custom" {{#if (eq custom.customFormat 'custom')}}selected{{/if}}>Custom Format</option>
-                        </select>
                     </div>
                     
                     <div class="form-group">
@@ -266,10 +269,10 @@
                 
                 <div class="actions">
                     <button type="button" class="set-provider" data-provider="custom">
-                        <i class="fas fa-star"></i> Сделать активным
+                        <i class="fas fa-star"></i> Сохранить и выбрать
                     </button>
                     <button type="button" class="test-connection" data-provider="custom">
-                        <i class="fas fa-plug"></i> Проверить соединение
+                        <i class="fas fa-plug"></i> Сохранить и проверить
                     </button>
                 </div>
             </div>

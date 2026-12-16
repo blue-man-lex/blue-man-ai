@@ -27,6 +27,9 @@ export class NpcCollector {
 
         return {
             name: actor.name,
+            actorId: actor.id,
+            tokenId: tokenDoc.id,
+            sceneId: tokenDoc.parent?.id,
             bio: bio.full,
             secret: bio.secret,
             stats: `INT:${abilities.int}, WIS:${abilities.wis}, CHA:${abilities.cha}`,

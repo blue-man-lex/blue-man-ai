@@ -1,13 +1,15 @@
+import { activateComprehension, isComprehendLanguages, languagePresentation, polyglotIntegration } from './dialogue-languages.js';
 import { registerSettings, MOD_ID } from './settings.js';
+import { initializeCredentialSession } from './credentials.js';
 import { BlueManDebugger } from './debug.js';
 import { BlueManDialog } from '../systems/ui/dialog-window.js';
 import { initializeAmbientTalk } from '../systems/ambient-system/ambient-logic.js';
 import { AIProviders } from './ai-providers.js';
-import { callGemini } from './ai-logic.js';
-import { NpcCollector } from './npc-collector.js';
 import { applyCompatibilityFixes } from '../systems/integrations/compatibility.js';
 import { initPatrolIntegration } from '../systems/integrations/patrol.js';
 import { BlueManFlagHandler } from './flag-handler.js';
+import { registerTransport } from './transport.js';
+import { gmCommands } from './gm-commands.js';
 import { BlueManMarkers } from '../systems/ui/markers.js';
 import { BlueManQuestLog } from '../systems/quest-system/quest-log.js';
 import { BlueManRewardDialog } from '../systems/quest-system/reward-dialog.js';
@@ -18,6 +20,9 @@ Hooks.once('init', () => {
     applyCompatibilityFixes();
     registerSettings();
     BlueManSystemManager.init();
+    if (game.release.generation < 13) {
+        Hooks.on('renderChatMessage', (_message, html) => attachRewardButtonListener(html));
+    }
 
     // --- ДОБАВЛЕНО: ЗАГРУЗКА ТЕМЫ ---
     const theme = game.settings.get(MOD_ID, "theme");
@@ -41,14 +46,14 @@ Hooks.once('init', () => {
         precedence: CONST.KEYBINDING_PRECEDENCE.NORMAL
     });
 
-    console.log(`Blue Man AI | Init complete. v0.13.16 (${game.blueManAI.adapter.id} adapter ready).`);
+    console.log(`Blue Man AI | Init complete. ${game.modules.get(MOD_ID)?.version} (${game.blueManAI.adapter.id} adapter ready).`);
 });
 
 Hooks.on("updateSetting", (setting, change, options, userId) => {
+    if (setting.key === `${MOD_ID}.enablePolyglotIntegration`) refreshDialogueLanguages(null, true);
     if (setting.key === `${MOD_ID}.questData`) {
-        const openLog = Object.values(ui.windows).find(w => w.id === "blue-man-quest-log");
-        if (openLog) {
-            openLog.render(true);
+        for (const app of foundry.applications.instances.values()) {
+            if (app instanceof BlueManQuestLog) void app.render();
         }
     }
 });
@@ -56,13 +61,55 @@ Hooks.on("updateSetting", (setting, change, options, userId) => {
 Hooks.on("updateToken", (tokenDoc, change, options, userId) => {
     if (change.flags?.[MOD_ID]?.questLoot !== undefined) {
         const loot = change.flags[MOD_ID].questLoot;
-        Object.values(ui.windows).forEach(app => {
-            if (app instanceof BlueManRewardDialog && app.npcToken.id === tokenDoc.id) {
+        foundry.applications.instances.forEach(app => {
+            if (app instanceof BlueManRewardDialog && app.npcToken?.id === tokenDoc.id) {
                 app.updateItems(loot);
             }
         });
     }
 });
+
+Hooks.on("updateActor", (actorDoc, change, options, userId) => {
+    if (change.flags?.[MOD_ID]?.questLoot !== undefined) {
+        const loot = change.flags[MOD_ID].questLoot;
+        foundry.applications.instances.forEach(app => {
+            if (app instanceof BlueManRewardDialog && app.npcToken?.id === actorDoc.id) {
+                app.updateItems(loot);
+            }
+        });
+    }
+});
+
+function attachRewardButtonListener(html) {
+    const $html = $(html);
+    $html.find('.blue-man-open-reward-btn').off('click.blueManReward').on('click.blueManReward', (ev) => {
+        ev.preventDefault();
+        const btn = ev.currentTarget;
+        const tokenId = btn.dataset.tokenId;
+        const actorId = btn.dataset.actorId;
+
+        if (tokenId) {
+            const token = canvas.tokens?.get(tokenId);
+            if (token) {
+                new BlueManRewardDialog(token).render({ force: true });
+            } else {
+                for (const scene of game.scenes) {
+                    const tDoc = scene.tokens.get(tokenId);
+                    if (tDoc) {
+                        new BlueManRewardDialog({ id: tDoc.id, document: tDoc, actor: tDoc.actor }).render({ force: true });
+                        return;
+                    }
+                }
+            }
+        } else if (actorId) {
+            const actor = game.actors.get(actorId);
+            if (actor) {
+                const tempToken = { id: actor.id, document: actor, actor: actor };
+                new BlueManRewardDialog(tempToken, true).render({ force: true });
+            }
+        }
+    });
+}
 
 Hooks.on("renderChatMessageHTML", (message, html) => {
     const flags = message.flags?.[MOD_ID];
@@ -88,303 +135,85 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
         }
         return false;
     }
+
+    attachRewardButtonListener(html);
 });
 
-Hooks.once('ready', () => {
+Hooks.once('ready', async () => {
+    await initializeCredentialSession();
     initPatrolIntegration();
     initializeAmbientTalk(); // ✅ Возвращаем - работает с условиями, не спамит AI
     BlueManMarkers.init();
     Hooks.on('canvasReady', makeBoardsInteractive);
 
-    Hooks.on('createChatMessage', async (message, options, userId) => {
-        const action = message.getFlag(MOD_ID, "action");
-        if (!action) return;
+});
 
-        // [NEW] Обработка команды показа бабла
-        if (action === "showBubble") {
-            const tokenId = message.getFlag(MOD_ID, "tokenId");
-            const text = message.getFlag(MOD_ID, "text");
-            const emote = message.getFlag(MOD_ID, "emote"); // true/false
-
-            const token = canvas.tokens.get(tokenId);
-            if (token) {
-                // Вызываем метод отрисовки бабла (он локальный для каждого клиента)
-                // Хак с пробелами для длительности
-                const padding = "\u200B".repeat(80);
-
-                canvas.hud.bubbles.say(token, text + padding, {
-                    emote: emote ?? false,
-                    pan: false,
-                    ensureVisible: false
-                });
-            }
-            return;
-        }
-
-        if (action === "forceOpen") {
-            const amITarget = message.whisper.includes(game.user.id);
-
-            if (amITarget) {
-                const npcId = message.getFlag(MOD_ID, "npcTokenId");
-                const playerId = message.getFlag(MOD_ID, "playerTokenId");
-                const greeting = message.getFlag(MOD_ID, "greetingText");
-                const patrolId = message.getFlag(MOD_ID, "patrolId");
-
-                const npcToken = canvas.tokens.get(npcId);
-                const playerToken = canvas.tokens.get(playerId);
-
-                if (npcToken && playerToken) {
-                    const localHistory = npcToken.document.getFlag(MOD_ID, 'chatHistory') || [];
-
-                    const tempMsg = {
-                        speaker: npcToken.name,
-                        text: greeting,
-                        isSystem: false,
-                        isWhisper: false,
-                        ownerId: userId
-                    };
-                    const lastMsg = localHistory[localHistory.length - 1];
-                    if (!lastMsg || lastMsg.text !== greeting) {
-                        localHistory.push(tempMsg);
-                    }
-
-                    const dialog = new BlueManDialog(npcToken, playerToken);
-                    dialog.localHistoryOverride = localHistory;
-                    dialog.patrolId = patrolId; // Сохраняем patrolId для возобновления
-                    dialog.render(true);
-                }
-            }
-            return;
-        }
-
-        if (action === "showQuestOffer") {
-            const amITarget = message.whisper.includes(game.user.id);
-
-            if (amITarget) {
-                const questName = message.getFlag(MOD_ID, "questName");
-                const sourceName = message.getFlag(MOD_ID, "sourceName");
-                const questUuid = message.getFlag(MOD_ID, "questUuid");
-
-                new Dialog({
-                    title: `Предложение задания`,
-                    content: `
-                        <div style="text-align: center; font-family: 'Signika', sans-serif; color: #e0d0b8;">
-                            <h3>${sourceName} предлагает задание:</h3>
-                            <div style="font-size: 1.2em; font-weight: bold; color: #f1c40f; margin: 10px 0;">
-                                <i class="fas fa-scroll"></i> ${questName}
-                            </div>
-                            <p>Принять это задание в журнал группы?</p>
-                        </div>
-                    `,
-                    buttons: {
-                        yes: {
-                            label: "Принять",
-                            icon: "<i class='fas fa-check'></i>",
-                            callback: async () => {
-                                await BlueManFlagHandler.acceptQuest(questUuid, sourceName);
-                                ui.notifications.info("Запрос отправлен...");
-                                setTimeout(() => {
-                                    new BlueManQuestLog().render(true);
-                                }, 500);
-                            }
-                        },
-                        no: {
-                            label: "Отказаться",
-                            icon: "<i class='fas fa-times'></i>"
-                        }
-                    },
-                    default: "yes"
-                }, { classes: ["dialog", "blue-man-ai-window"] }).render(true);
-            }
-            return;
-        }
-
-        if (action === "openRewardWindow") {
-            const amITarget = message.whisper.includes(game.user.id);
-
-            if (amITarget) {
-                const tokenId = message.getFlag(MOD_ID, "tokenId");
-                const token = canvas.tokens.get(tokenId);
-
-                if (token) {
-                    new BlueManRewardDialog(token).render(true);
-                }
-            }
-            return;
-        }
-
-        if (action === "openBoardRewardWindow") {
-            const amITarget = message.whisper.includes(game.user.id);
-
-            if (amITarget) {
-                const actorId = message.getFlag(MOD_ID, "actorId");
-                const actor = game.actors.get(actorId);
-
-                if (actor) {
-                    // Создаем временный токен для актера-болванки
-                    const tempToken = {
-                        id: actor.id,
-                        document: actor,
-                        actor: actor
-                    };
-                    new BlueManRewardDialog(tempToken, true).render(true); // Передаем флаг доски объявлений
-                }
-            }
-            return;
-        }
-
-        if (!game.user.isGM) return;
-
-        if (action === "claimReward") {
-            const tokenId = message.getFlag(MOD_ID, "tokenId");
-            const itemIndex = message.getFlag(MOD_ID, "itemIndex");
-            const actorId = message.getFlag(MOD_ID, "actorId");
-
-            await BlueManFlagHandler._processClaim(tokenId, itemIndex, actorId);
-            return;
-        }
-
-        const flags = {
-            action: action,
-            tokenId: message.getFlag(MOD_ID, "tokenId"),
-            playerTokenId: message.getFlag(MOD_ID, "playerTokenId"),
-            sceneId: message.getFlag(MOD_ID, "sceneId"),
-            key: message.getFlag(MOD_ID, "key"),
-            value: message.getFlag(MOD_ID, "value"),
-            text: message.getFlag(MOD_ID, "text"),
-            socialStatus: message.getFlag(MOD_ID, "socialStatus"),
-            isWhisper: message.getFlag(MOD_ID, "isWhisper"),
-            history: message.getFlag(MOD_ID, "history"),
-            userId: message.getFlag(MOD_ID, "userId"),
-            delta: message.getFlag(MOD_ID, "delta"),
-            itemData: message.getFlag(MOD_ID, "itemData"),
-            senderName: message.getFlag(MOD_ID, "senderName"),
-            questUuid: message.getFlag(MOD_ID, "questUuid"),
-            sourceName: message.getFlag(MOD_ID, "sourceName"),
-            // Добавляем флаги для доски объявлений
-            rewards: message.getFlag(MOD_ID, "rewards"),
-            questName: message.getFlag(MOD_ID, "questName"),
-            actorId: message.getFlag(MOD_ID, "actorId"),
-            itemIndex: message.getFlag(MOD_ID, "itemIndex")
-        };
-
-        setTimeout(async () => {
-            if (message && message.id) try { await message.delete(); } catch (e) { }
-        }, 1000);
-
-        const scene = game.scenes.get(flags.sceneId) || canvas.scene;
-        const npcTokenDoc = scene?.tokens.get(flags.tokenId);
-
-        try {
-            if (flags.action === "set" && npcTokenDoc) await npcTokenDoc.setFlag(MOD_ID, flags.key, flags.value);
-            if (flags.action === "unset" && npcTokenDoc) await npcTokenDoc.unsetFlag(MOD_ID, flags.key);
-
-            if (flags.action === "changeReputation" && npcTokenDoc) {
-                await BlueManFlagHandler.changeReputation(npcTokenDoc, flags.delta);
-            }
-
-            if (flags.action === "transferItem" && npcTokenDoc) {
-                await BlueManFlagHandler.transferItem(npcTokenDoc, flags.itemData, flags.senderName);
-            }
-
-            if (flags.action === "stealItem" && npcTokenDoc) {
-                await BlueManFlagHandler.stealItem(npcTokenDoc, flags.itemData, flags.playerTokenId);
-            }
-
-            if (flags.action === "triggerAlarm" && npcTokenDoc) {
-                await BlueManFlagHandler.triggerAlarm(npcTokenDoc);
-            }
-
-            if (flags.action === "acceptQuest") {
-                await BlueManFlagHandler.acceptQuest(flags.questUuid, flags.sourceName);
-            }
-
-            if (flags.action === "distributeBoardRewards") {
-                console.log("🎁 Получен запрос на раздачу наград доски:", {
-                    flags: flags,
-                    rewards: flags.rewards,
-                    rewardsType: typeof flags.rewards,
-                    questName: flags.questName,
-                    allFlags: message.flags
-                });
-                await BlueManFlagHandler._distributeBoardRewards(flags.rewards, flags.questName);
-
-                console.log("✅ Board rewards distributed:", flags.questName);
-            }
-
-            if (flags.action === "claimReward") {
-                const tokenId = flags.tokenId;
-                const itemIndex = flags.itemIndex;
-                const actorId = flags.actorId;
-
-                await BlueManFlagHandler._processClaim(tokenId, itemIndex, actorId);
-                return;
-            }
-
-            if (flags.action === "aiRequest" && npcTokenDoc) {
-                const npcData = NpcCollector.collect(npcTokenDoc);
-                if (!npcData) return;
-
-                let languageInfo = { hasShared: true, sharedLang: "Common", npcLangs: "Unknown" };
-                const playerTokenDoc = scene.tokens.get(flags.playerTokenId);
-                const playerActor = playerTokenDoc?.actor;
-
-                if (playerActor) {
-                    const adapter = BlueManSystemManager.adapter;
-                    const pLangs = new Set(adapter.getLanguages(playerActor));
-                    const nLangs = new Set(adapter.getLanguages(npcTokenDoc.actor));
-                    let shared = [...pLangs].filter(x => nLangs.has(x));
-
-                    if (shared.length > 0) {
-                        languageInfo.hasShared = true;
-                        languageInfo.sharedLang = shared[0];
-                    } else {
-                        languageInfo.hasShared = false;
-                        languageInfo.npcLangs = npcData.languages.join(", ");
-                    }
-                }
-
-                let history = flags.history || npcTokenDoc.getFlag(MOD_ID, 'chatHistory') || [];
-                if (flags.history) await npcTokenDoc.setFlag(MOD_ID, 'chatHistory', history);
-
-                let response = await callGemini(flags.text, npcData, {
-                    socialStatus: flags.socialStatus,
-                    isWhisper: flags.isWhisper,
-                    languageInfo: languageInfo
-                }, history);
-
-                let opinionDelta = 0;
-                const opinionRegex = /\[OPINION:?\s*([+-]?\d+)\s*\]/gi;
-                const opinionMatch = [...response.matchAll(opinionRegex)];
-
-                if (opinionMatch.length > 0) {
-                    opinionDelta = parseInt(opinionMatch[0][1], 10);
-                    response = response.replace(opinionRegex, "").trim();
-                }
-
-                if (opinionDelta !== 0) {
-                    await BlueManFlagHandler.changeReputation(npcTokenDoc, opinionDelta);
-                    const msg = opinionDelta > 0 ? "НПС: Это понравилось (+1)" : "НПС: Это не понравилось (-1)";
-                    const color = opinionDelta > 0 ? "#2ecc71" : "#e74c3c";
-
-                    history.push({
-                        speaker: "Система",
-                        text: `<span style="color:${color}; font-size: 0.9em;"><i>${msg}</i></span>`,
-                        isSystem: true
-                    });
-                }
-
-                history.push({
-                    speaker: npcData.name,
-                    text: response,
-                    isSystem: false,
-                    isWhisper: false,
-                    ownerId: flags.userId
-                });
-                await npcTokenDoc.setFlag(MOD_ID, 'chatHistory', history);
-            }
-        } catch (err) { console.error("Handler Error:", err); }
+async function showBubble({ sceneId, tokenId, text, emote, language, languageSalt, pan = false }) {
+    if (!canvas.ready || canvas.scene?.id !== sceneId || !canvas.hud?.bubbles || !text?.trim()) return false;
+    const token = canvas.tokens.get(tokenId);
+    if (!token || (token.document.hidden && !game.user.isGM)) return false;
+    const listener = canvas.tokens.controlled.find(candidate => candidate.actor?.isOwner)?.actor ?? game.user.character;
+    const presentation = languagePresentation({ text, language, languageSalt }, listener);
+    const content = document.createElement('span');
+    content.textContent = presentation.text;
+    const bubble = await canvas.hud.bubbles.say(token, content.innerHTML, {
+        cssClasses: emote ? ['emote'] : [],
+        pan,
+        requireVisible: true
     });
+    const element = bubble instanceof HTMLElement ? bubble : bubble?.[0];
+    if (element && presentation.runeFont) element.style.fontFamily = presentation.runeFont;
+    return Boolean(bubble);
+}
+
+registerTransport(gmCommands, {
+    showBubble,
+
+    forceOpen({ sceneId, npcTokenId, playerTokenId, greetingText, patrolId }) {
+        if (canvas.scene?.id !== sceneId) return false;
+        const npc = canvas.tokens.get(npcTokenId);
+        const player = canvas.tokens.get(playerTokenId);
+        if (!npc || !player?.actor?.testUserPermission(game.user, 'OWNER')) return false;
+        const dialog = new BlueManDialog(npc, player);
+        dialog.greeting = { speaker: npc.name, text: greetingText };
+        dialog.patrolId = patrolId;
+        void dialog.render({ force: true });
+        return true;
+    },
+
+    showQuestOffer({ sceneId, tokenId, questName, sourceName, questUuid }) {
+        if (canvas.scene?.id !== sceneId) return false;
+        const content = document.createElement('div');
+        content.textContent = `${sourceName} предлагает задание «${questName}». Принять его в журнал группы?`;
+        const { DialogV2 } = foundry.applications.api;
+        void DialogV2.confirm({
+            window: { title: 'Предложение задания' },
+            classes: ['blue-man-ai-window'],
+            content: content.innerHTML,
+            rejectClose: false,
+            yes: { label: 'Принять' },
+            no: { label: 'Отказаться' }
+        }).then(async accepted => {
+            if (accepted && await BlueManFlagHandler.acceptQuest(questUuid, { sceneId, tokenId })) {
+                await new BlueManQuestLog().render({ force: true });
+            }
+        }).catch(console.error);
+        return true;
+    },
+
+    openRewardWindow({ sceneId, tokenId }) {
+        const tokenDoc = game.scenes.get(sceneId)?.tokens.get(tokenId);
+        if (!tokenDoc || (tokenDoc.hidden && !game.user.isGM)) return false;
+        void new BlueManRewardDialog(tokenDoc.object ?? { id: tokenDoc.id, document: tokenDoc, actor: tokenDoc.actor }).render({ force: true });
+        return true;
+    },
+
+    openBoardRewardWindow({ actorId }) {
+        const actor = game.actors.get(actorId);
+        if (!actor?.getFlag(MOD_ID, 'isBoardRewardActor')) return false;
+        void new BlueManRewardDialog({ id: actor.id, document: actor, actor }, true).render({ force: true });
+        return true;
+    }
 });
 
 /**
@@ -411,7 +240,7 @@ function attemptInteractionSmart() {
     if (hoveredTile) {
         const flags = hoveredTile.document.getFlag(MOD_ID, 'board');
         if (flags && flags.boardFolderUuid) {
-            new NoticeBoardApp(hoveredTile.document).render(true);
+            new NoticeBoardApp(hoveredTile.document).render({ force: true });
             return;
         }
     }
@@ -448,7 +277,7 @@ function attemptInteractionSmart() {
         return;
     }
 
-    new BlueManDialog(potentialNpc, potentialPlayer).render(true);
+    new BlueManDialog(potentialNpc, potentialPlayer).render({ force: true });
 }
 
 function initiateChatFromHUD(npcToken) {
@@ -471,7 +300,7 @@ function initiateChatFromHUD(npcToken) {
         return ui.notifications.warn("Вы не можете использовать ИИ для разговора с другими игроками.");
     }
 
-    new BlueManDialog(npcToken, playerToken).render(true);
+    new BlueManDialog(npcToken, playerToken ?? npcToken).render({ force: true });
 }
 
 Hooks.on('renderTokenHUD', (app, html, data) => {
@@ -517,7 +346,7 @@ Hooks.on('renderTokenHUD', (app, html, data) => {
         questBtn.click((ev) => {
             ev.preventDefault();
             ev.stopPropagation();
-            new BlueManQuestLog().render(true);
+            new BlueManQuestLog().render({ force: true });
         });
 
         // APPEND = BOTTOM
@@ -549,7 +378,7 @@ Hooks.on('renderTileHUD', (app, html, data) => {
     noticeBoardBtn.click((ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        new NoticeBoardConfig(tileDocument).render(true);
+        new NoticeBoardConfig(tileDocument).render({ force: true });
     });
 
     $colRight.append(noticeBoardBtn);
@@ -557,11 +386,17 @@ Hooks.on('renderTileHUD', (app, html, data) => {
 
 
 Hooks.on('updateToken', (tokenDocument, change, options, userId) => {
-    if (change.flags?.[MOD_ID]) {
-        Object.values(ui.windows).forEach(app => {
+    const flags = change.flags?.[MOD_ID];
+    if (flags) {
+        const entry = flags.chatHistory?.at(-1);
+        if (flags.sceneSpeech?.id && entry && !entry.isWhisper && (!tokenDocument.hidden || game.user.isGM)) {
+            const speech = tokenDocument.getFlag(MOD_ID, 'sceneSpeech');
+            void showBubble({ ...entry, sceneId: tokenDocument.parent?.id, ...speech })
+                .catch(error => console.warn('Blue Man AI | Не удалось показать реплику на сцене.', error));
+        }
+        foundry.applications.instances.forEach(app => {
             if (app instanceof BlueManDialog && app.npcToken.id === tokenDocument.id) {
-                app.localHistoryOverride = null;
-                app.render(false);
+                void app.render();
             }
         });
     }
@@ -608,7 +443,7 @@ function handleBoardClick(event) {
     if (event.data.button !== 0) return; // Только левый клик
     const tile = event.currentTarget;
     if (tile && tile.document) {
-        new NoticeBoardApp(tile.document).render(true);
+        new NoticeBoardApp(tile.document).render({ force: true });
     }
 }
 
@@ -634,9 +469,25 @@ Hooks.on('updateTile', (tileDocument, change) => {
     }
 });
 
-Hooks.on('updateTile', (tileDocument, change) => {
-    if (change.flags?.[MOD_ID]?.board !== undefined) {
-        makeBoardsInteractive();
-    }
+Hooks.on('dnd5e.postUseActivity', (activity, _config, results) => {
+    if (!results || !isComprehendLanguages(activity.item)) return;
+    void activateComprehension(activity.item).catch(() =>
+        ui.notifications.warn('Blue Man AI: не удалось применить эффект «Понимание языков».'));
 });
 
+function refreshDialogueLanguages(actor, force = false) {
+    if (!force && !polyglotIntegration()) return;
+    for (const app of foundry.applications.instances.values()) {
+        if (app instanceof BlueManDialog && (!actor || app.playerToken?.actor?.uuid === actor.uuid)) void app.render();
+    }
+}
+
+for (const hook of ['createActiveEffect', 'updateActiveEffect', 'deleteActiveEffect']) {
+    Hooks.on(hook, effect => {
+        if (effect.parent?.documentName === 'Actor') refreshDialogueLanguages(effect.parent);
+    });
+}
+Hooks.on('updateActor', (actor, change) => {
+    if (foundry.utils.hasProperty(change, 'system.traits.languages')) refreshDialogueLanguages(actor);
+});
+Hooks.on('updateWorldTime', () => refreshDialogueLanguages());

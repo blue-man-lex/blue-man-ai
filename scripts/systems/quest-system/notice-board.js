@@ -1,26 +1,25 @@
+import { BlueManApplication, bindApplicationForm, DialogV2 } from '../ui/applications.js';
 import { MOD_ID } from '../../core/settings.js';
 import { QuestService } from './quest-service.js'; 
 import { BlueManFlagHandler } from '../../core/flag-handler.js';
 
-export class NoticeBoardConfig extends FormApplication {
+export class NoticeBoardConfig extends BlueManApplication {
     constructor(tileDocument, options = {}) {
         super(options);
         this.tileDocument = tileDocument;
     }
 
-    static get defaultOptions() {
-        return foundry.utils.mergeObject(super.defaultOptions, {
-            id: "notice-board-config",
-            title: "Настройка Доски Объявлений",
-            template: `modules/${MOD_ID}/templates/notice-board-config.html`,
-            width: 400,
-            height: "auto",
-            resizable: false,
-            classes: ["blue-man-ai-window", "blue-man-quest-config"]
-        });
-    }
+    static DEFAULT_OPTIONS = {
+        id: 'notice-board-config-{id}',
+        classes: ["blue-man-ai-window","blue-man-quest-config"],
+        window: { title: "Настройка Доски Объявлений", resizable: false },
+        position: { width: 400, height: "auto" }
+    };
 
-    getData() {
+    static PARTS = {
+        body: { template: 'modules/blue-man-ai/templates/notice-board-config.html' }
+    };
+    getContextData() {
         const flags = this.tileDocument.getFlag(MOD_ID, 'board') || {};
         return {
             folderUuid: flags.boardFolderUuid || "", 
@@ -28,7 +27,7 @@ export class NoticeBoardConfig extends FormApplication {
         };
     }
 
-    async _updateObject(event, formData) {
+    async _saveForm(event, formData) {
         const folderUuid = formData.boardFolderUuid;
         const folderName = formData.boardFolderName;
 
@@ -53,14 +52,14 @@ export class NoticeBoardConfig extends FormApplication {
                 if (!folder) return;
                 
                 // Update hidden form inputs instead of saving to DB immediately
-                const form = this.element.find('form')[0];
+                const form = $(this.element).find('form')[0];
                 if (form) {
                     form.elements['boardFolderUuid'].value = data.uuid;
                     form.elements['boardFolderName'].value = folder.name;
                 }
                 
                 // Update the visual drop zone
-                const dropZone = this.element.find('.quest-drop-zone');
+                const dropZone = $(this.element).find('.quest-drop-zone');
                 dropZone.html(`<div class="folder-info" style="color:#2ecc71;"><i class="fas fa-check-circle"></i> ${folder.name} (Готово к сохранению)</div>`);
                 
                 ui.notifications.info(`Папка "${folder.name}" выбрана. Нажмите "СОХРАНИТЬ".`);
@@ -71,8 +70,10 @@ export class NoticeBoardConfig extends FormApplication {
         }
     }
 
-    activateListeners(html) {
-        super.activateListeners(html);
+    async _onRender(context, options) {
+        await super._onRender(context, options);
+        const html = $(this.element);
+        bindApplicationForm(this.element, this._saveForm.bind(this));
         const dropZone = html.find('.quest-drop-zone')[0];
         if (dropZone) {
             dropZone.addEventListener('dragover', (event) => {
@@ -93,11 +94,10 @@ export class NoticeBoardConfig extends FormApplication {
         }
         html.find('.clear-board').click(async ev => {
             ev.preventDefault();
-            const confirmed = await Dialog.confirm({
-                title: "Отвязка доски",
-                content: `<p>Вы уверены, что хотите отвязать папку от этой доски?</p>`,
-                yes: () => true,
-                no: () => false
+            const confirmed = await DialogV2.confirm({
+                window: { title: 'Отвязка доски' },
+                content: '<p>Вы уверены, что хотите отвязать папку от этой доски?</p>',
+                rejectClose: false
             });
             if (confirmed) {
                 await this.tileDocument.unsetFlag(MOD_ID, 'board');
@@ -108,25 +108,23 @@ export class NoticeBoardConfig extends FormApplication {
     }
 }
 
-export class NoticeBoardApp extends Application {
+export class NoticeBoardApp extends BlueManApplication {
     constructor(tileDocument, options = {}) {
         super(options);
         this.tileDocument = tileDocument;
     }
 
-    static get defaultOptions() {
-        return foundry.utils.mergeObject(super.defaultOptions, {
-            id: "notice-board-window",
-            template: `modules/${MOD_ID}/templates/notice-board.html`,
-            classes: ["blue-man-ai-window", "notice-board-ui"],
-            width: 900,
-            height: 700,
-            resizable: true,
-            title: "Доска Объявлений"
-        });
-    }
+    static DEFAULT_OPTIONS = {
+        id: 'notice-board-window-{id}',
+        classes: ["blue-man-ai-window","notice-board-ui"],
+        window: { title: "Доска Объявлений", resizable: true },
+        position: { width: 900, height: 700 }
+    };
 
-    getData() {
+    static PARTS = {
+        body: { template: 'modules/blue-man-ai/templates/notice-board.html' }
+    };
+    getContextData() {
         const flags = this.tileDocument.getFlag(MOD_ID, 'board') || {};
         const folderUuid = flags.boardFolderUuid;
         
@@ -226,19 +224,20 @@ export class NoticeBoardApp extends Application {
         };
     }
 
-    activateListeners(html) {
-        super.activateListeners(html);
+    async _onRender(context, options) {
+        await super._onRender(context, options);
+        const html = $(this.element);
 
         html.find('.contract-paper').on('click', async (ev) => {
             if ($(ev.target).closest('.accept-contract-btn').length > 0) return;
 
             ev.preventDefault();
             const uuid = ev.currentTarget.dataset.uuid;
-            const quest = this.getData().quests.find(q => q.id === uuid);
+            const quest = this.getContextData().quests.find(q => q.id === uuid);
             if (!quest) return;
             const paperElement = $(ev.currentTarget);
 
-            const enrichedReward = await TextEditor.enrichHTML(quest.detailedReward, { async: true });
+            const enrichedReward = await (foundry.applications.ux.TextEditor ?? globalThis.TextEditor).enrichHTML(quest.detailedReward, { async: true });
 
             const content = `
                 <div class="blue-man-quest-config" style="padding: 10px; font-family: 'Signika', sans-serif;">
@@ -256,34 +255,32 @@ export class NoticeBoardApp extends Application {
                 </div>
             `;
 
-            new Dialog({
-                title: `Чтение: ${quest.name}`,
-                content: content,
-                buttons: {
-                    accept: {
-                        label: "<i class='fas fa-hand-paper'></i> Сорвать контракт",
-                        callback: async () => {
-                            await BlueManFlagHandler.acceptQuest(uuid, "Доска Объявлений");
-                            paperElement.fadeOut(300, () => {
-                                paperElement.remove();
-                                ui.notifications.info("Контракт сорван с доски!");
-                                if (html.find('.contract-paper').length === 0) {
-                                    this.close();
-                                }
-                            });
-                        }
-                    },
-                    close: {
-                        label: "<i class='fas fa-times'></i> Вернуть на доску"
+            new DialogV2({
+                window: { title: `Чтение: ${quest.name}`, resizable: true },
+                position: { width: 500 },
+                classes: ['blue-man-ai-window', 'notice-board-quest-detail'],
+                content,
+                buttons: [{
+                    action: 'accept',
+                    icon: 'fas fa-hand-paper',
+                    label: 'Сорвать контракт',
+                    callback: async () => {
+                        if (!await BlueManFlagHandler.acceptQuest(uuid, {
+                            sceneId: this.tileDocument.parent.id, tileId: this.tileDocument.id
+                        })) return;
+                        paperElement.fadeOut(300, () => {
+                            paperElement.remove();
+                            ui.notifications.info('Контракт сорван с доски!');
+                            if (!html.find('.contract-paper').length) void this.close();
+                        });
                     }
-                },
-                default: "close"
-            }, { 
-                classes: ["blue-man-ai-window", "dialog", "notice-board-quest-detail"], 
-                width: 500,
-                popOut: true,
-                resizable: true
-            }).render(true);
+                }, {
+                    action: 'dismiss',
+                    label: 'Вернуть на доску',
+                    icon: 'fas fa-times',
+                    default: true
+                }]
+            }).render({ force: true });
         });
 
         html.find('.accept-contract-btn').click(async (ev) => {
@@ -292,7 +289,7 @@ export class NoticeBoardApp extends Application {
             const uuid = ev.currentTarget.dataset.uuid;
             const paperElement = $(ev.currentTarget).closest('.contract-paper');
             
-            await BlueManFlagHandler.acceptQuest(uuid, "Доска Объявлений");
+            if (!await BlueManFlagHandler.acceptQuest(uuid, { sceneId: this.tileDocument.parent.id, tileId: this.tileDocument.id })) return;
             
             paperElement.fadeOut(300, () => {
                 paperElement.remove();

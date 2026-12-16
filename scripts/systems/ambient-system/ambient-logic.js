@@ -9,8 +9,9 @@ import { BlueManSystemManager } from '../../systems/adapters/system-manager.js';
 export function initializeAmbientTalk() {
     if (!game.user.isGM) return;
 
+    let running = false;
     setInterval(async () => {
-        if (game.paused) return;
+        if (running || !canvas.ready || game.users.activeGM?.id !== game.user.id || game.paused) return;
 
         const isEnabled = game.settings.get(MOD_ID, "allowAmbientTalk");
         const isEmulation = game.settings.get(MOD_ID, "enableAmbientEmulation");
@@ -32,8 +33,16 @@ export function initializeAmbientTalk() {
         
         const speakers = npcs.sort(() => 0.5 - Math.random()).slice(0, maxSpeakers);
 
-        for (const npc of speakers) {
-            await processAmbientNpc(npc, players);
+        running = true;
+        try {
+            for (const npc of speakers) {
+                if (game.users.activeGM?.id !== game.user.id) break;
+                await processAmbientNpc(npc, players);
+            }
+        } catch (error) {
+            console.warn('Blue Man AI | Ambient cycle failed', error);
+        } finally {
+            running = false;
         }
     }, 5000); // Каждые 5 секунд вместо 10
 }
@@ -75,12 +84,13 @@ async function processAmbientNpc(npcToken, players) {
     // ИИ срабатывает только если включена главная настройка эмбиента и ВЫКЛЮЧЕНА имитация
     if (minDistance <= 5 && allowAi && isAiEnabled && !isEmulationOnly) {
         const activeProvider = game.settings.get(MOD_ID, "aiProvider") || "gemini";
-        // Пытаемся взять отдельный эмбиент-ключ, если его нет — берем основной ключ провайдера
-        const ambientKey = AIProviders.getAmbientApiKey(activeProvider) || AIProviders.getApiKey(activeProvider);
+        const canGenerate = activeProvider === 'ollama'
+            || (activeProvider === 'custom' && Boolean(AIProviders.getCustomUrl()))
+            || Boolean(AIProviders.getApiKey(activeProvider, { ambient: true }));
         
-        if (ambientKey) {
-            const isMerchant = game.modules.get("item-piles")?.active && 
-                               game.itempiles.API.isValidItemPile(npcToken.document) &&
+        if (canGenerate) {
+            const isMerchant = game.modules.get("item-piles")?.active &&
+                               game.itempiles?.API?.isValidItemPile(npcToken.document) &&
                                npcToken.document.getFlag("item-piles", "data")?.type === "merchant";
 
             let aiChance = 0.1; 
@@ -101,8 +111,15 @@ async function processAmbientNpc(npcToken, players) {
                 const npcData = NpcCollector.collect(npcToken.document);
                 const prompt = `Player is very close (${Math.round(minDistance)} ft). Ambient phrase. ${specificPrompt || "React."} Max 1 sentence.`;
                 
-                text = await AIProviders.callAI(prompt, npcData, { isWhisper: false, languageInfo: { hasShared: true } }, []);
-                isAi = true;
+                try {
+                    const response = await AIProviders.callAI(prompt, npcData, { ambient: true, isWhisper: false, languageInfo: { hasShared: true } });
+                    if (AIProviders.isProviderReply(response) && !response.includes("[Error")) {
+                        text = response;
+                        isAi = true;
+                    }
+                } catch (error) {
+                    console.warn('Blue Man AI | Для фоновой реплики использован шаблон.', error);
+                }
             }
         }
     }
@@ -153,7 +170,7 @@ function getTemplatePhrase(tokenDoc) {
 
     // 2. Fallback логика для Item Piles
     if (game.modules.get("item-piles")?.active && 
-        game.itempiles.API.isValidItemPile(tokenDoc) &&
+        game.itempiles?.API?.isValidItemPile(tokenDoc) &&
         tokenDoc.getFlag("item-piles", "data")?.type === "merchant") {
         const list = phraseDatabase.merchant.phrases;
         return list[Math.floor(Math.random() * list.length)];

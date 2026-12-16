@@ -1,24 +1,24 @@
+import { BlueManApplication, DialogV2 } from '../ui/applications.js';
+import { requestGM } from '../../core/transport.js';
 import { MOD_ID } from '../../core/settings.js';
 import { QuestService } from './quest-service.js';
 
-export class BlueManQuestLog extends FormApplication {
+export class BlueManQuestLog extends BlueManApplication {
     constructor() {
         super();
     }
 
-    static get defaultOptions() {
-        return foundry.utils.mergeObject(super.defaultOptions, {
-            id: "blue-man-quest-log",
-            classes: ["blue-man-ai-window", "quest-log-window"],
-            template: "modules/blue-man-ai/templates/quest-log.html",
-            width: 550,
-            height: 650,
-            resizable: true,
-            title: "Журнал Заданий Группы"
-        });
-    }
+    static DEFAULT_OPTIONS = {
+        id: 'blue-man-quest-log-{id}',
+        classes: ["blue-man-ai-window","quest-log-window"],
+        window: { title: "Журнал Заданий Группы", resizable: true },
+        position: { width: 550, height: 650 }
+    };
 
-    getData() {
+    static PARTS = {
+        body: { template: 'modules/blue-man-ai/templates/quest-log.html' }
+    };
+    getContextData() {
         const allQuests = QuestService.getQuests();
         
         allQuests.sort((a, b) => {
@@ -82,8 +82,16 @@ export class BlueManQuestLog extends FormApplication {
         }
     }
 
-    activateListeners(html) {
-        super.activateListeners(html);
+    async _onRender(context, options) {
+        await super._onRender(context, options);
+        const html = $(this.element);
+
+        // Parse journal fragments inside their own container so malformed legacy markup cannot escape the template part.
+        for (const description of this.element.querySelectorAll('.quest-description-full[data-description]')) {
+            const source = description.dataset.description;
+            description.innerHTML = foundry.utils.cleanHTML?.(source) ?? source;
+            description.removeAttribute('data-description');
+        }
 
         html.find('.quest-header').click(ev => {
             ev.preventDefault();
@@ -140,7 +148,7 @@ export class BlueManQuestLog extends FormApplication {
                 const quest = allQuests.find(q => q.id === uuid);
                 
                 // 2. Меняем статус
-                await QuestService.updateStatus(uuid, 'completed');
+                if (!quest || !await requestGM('resolveQuest', { questUuid: uuid, result: 'completed' })) return;
                 ui.notifications.info('Квест успешно завершен');
                 
                 // Check if the quest came from the board
@@ -191,43 +199,6 @@ export class BlueManQuestLog extends FormApplication {
                     });
                 }
                 
-                // 3. Выдаем награду (передаем null вместо tokenDoc, так как квест завершен не через НПС)
-                if (quest && quest.rewards) {
-                    console.log(" Завершаю квест доски:", { 
-                        questTitle: quest.title,
-                        rewards: quest.rewards,
-                        rewardsType: typeof quest.rewards,
-                        rewardsKeys: Object.keys(quest.rewards || {}),
-                        hasCurrency: quest.rewards.currency?.length > 0,
-                        hasItems: quest.rewards.items?.length > 0,
-                        currencyArray: quest.rewards.currency,
-                        itemsArray: quest.rewards.items
-                    });
-                    
-                    // Импортируем BlueManFlagHandler динамически, чтобы избежать циклических зависимостей, 
-                    // или используем глобальную функцию, если она доступна.
-                    // Для надежности отправим запрос на раздачу через ChatMessage (как в остальном модуле)
-                    ChatMessage.create({
-                        content: "System Request (Distribute Rewards)",
-                        whisper: game.users.filter(u => u.isGM).map(u => u.id),
-                        flags: {
-                            [MOD_ID]: {
-                                action: "distributeBoardRewards",
-                                rewards: quest.rewards,
-                                questName: quest.title || quest.name
-                            }
-                        }
-                    });
-                } else {
-                    console.warn(" У квеста нет наград:", { 
-                        quest: quest,
-                        hasQuest: !!quest,
-                        hasRewards: quest?.hasOwnProperty('rewards'),
-                        rewardsValue: quest?.rewards,
-                        rewardsType: typeof quest?.rewards
-                    });
-                }
-                
                 this.render();
             } catch (error) {
                 console.error('Ошибка при завершении квеста:', error);
@@ -246,7 +217,7 @@ export class BlueManQuestLog extends FormApplication {
                 const quest = allQuests.find(q => q.id === uuid);
                 
                 // 2. Меняем статус
-                await QuestService.updateStatus(uuid, 'failed');
+                if (!quest || !await requestGM('resolveQuest', { questUuid: uuid, result: 'failed' })) return;
                 ui.notifications.info('Квест провален');
                 
                 // Check if the quest came from the board
@@ -287,18 +258,15 @@ export class BlueManQuestLog extends FormApplication {
             const uuid = ev.currentTarget.dataset.uuid;
             const title = ev.currentTarget.dataset.title;
             
-            const confirmed = await Dialog.confirm({
-                title: "Удаление квеста",
-                content: `<p>Вы уверены, что хотите удалить квест "<strong>${title}</strong>"?</p>
-                         <p style="color: #e74c3c;">Это действие необратимо!</p>`,
-                yes: () => true,
-                no: () => false,
-                options: {
-                    width: 400,
-                    height: 200
-                }
+            const content = document.createElement('div');
+            content.textContent = `Удалить квест «${title}» из журнала группы?`;
+            const confirmed = await DialogV2.confirm({
+                window: { title: 'Удаление квеста' },
+                position: { width: 400 },
+                content: content.innerHTML,
+                rejectClose: false
             });
-            
+
             if (confirmed) {
                 try {
                     await QuestService.removeQuest(uuid);
@@ -312,5 +280,4 @@ export class BlueManQuestLog extends FormApplication {
         });
     }
 
-    async _updateObject(event, formData) {}
 }
